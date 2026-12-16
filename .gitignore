@@ -1,0 +1,74 @@
+# --- Secrets & local config ---------------------------------
+.env
+.env.*
+!.env.example
+# Encrypted credentials vault AND the key that opens it
+data/.vault_key
+data/secrets.enc
+.claude/
+
+# --- Python -------------------------------------------------
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.Python
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# --- Node / frontend ----------------------------------------
+node_modules/
+frontend/dist/
+frontend/.vite/
+
+# --- Generated runtime artefacts ----------------------------
+data_cache/
+saved_models/
+news_store.db
+news_store.db-journal
+*.parquet
+
+# --- Logs & debug dumps -------------------------------------
+*.log
+logs/
+_crash.log
+*_utf8.txt
+*_utf8.log
+debug_*.txt
+mv_*.txt
+mv_*.log
+sweep_*.csv
+sweep_*.log
+sweep_results*.txt
+multi_*.txt
+multi_*.csv
+multi_*.log
+multi_validation_*.txt
+extended_results.txt
+backtest_results.txt
+final_results*.log
+final_results*.txt
+p95_results*.log
+p95_results*.txt
+barrier_results*.log
+barrier_results*.txt
+regime_*.txt
+rr_sweep_results.txt
+deep_validation_results.txt
+validation_report.txt
+meta_dataset.csv
+meta_train*.log
+train_lstm_news.log
+collect_news.log
+amprade.log
+trades.log
+risk.log
+shocks.log
+
+# --- OS -----------------------------------------------------
+.DS_Store
+Thumbs.db

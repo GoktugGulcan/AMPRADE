@@ -1,0 +1,27 @@
+services:
+  api:
+    build: .
+    container_name: amprade-api
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    volumes:
+      - ./data_cache:/app/data_cache
+      - ./saved_models:/app/saved_models
+      - ./news_store.db:/app/news_store.db
+      - ./logs:/app/logs
+    restart: unless-stopped
+
+  frontend:
+    image: node:20-alpine
+    container_name: amprade-frontend
+    working_dir: /app
+    command: sh -c "npm install --no-fund --no-audit && npm run dev -- --host 0.0.0.0"
+    ports:
+      - "5173:5173"
+    volumes:
+      - ./frontend:/app
+    depends_on:
+      - api
+    restart: unless-stopped
