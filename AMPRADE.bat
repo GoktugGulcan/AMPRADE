@@ -60,7 +60,7 @@ echo [6/6] Launching backend and frontend...
 REM free port 8000
 for /f "tokens=5" %%P in ('netstat -aon ^| findstr ":8000 " ^| findstr LISTENING 2^>nul') do taskkill /F /PID %%P >nul 2>&1
 
-start "AMPRADE Backend" cmd /k "title AMPRADE Backend && cd /d %~dp0 && call .venv\Scripts\activate.bat && python -m uvicorn api.server:app --host 0.0.0.0 --port 8000"
+start "AMPRADE Backend" cmd /k "title AMPRADE Backend && cd /d %~dp0 && call .venv\Scripts\activate.bat && python -m uvicorn api.server:app --host 127.0.0.1 --port 8000"
 
 start "AMPRADE Frontend" cmd /k "title AMPRADE Frontend && cd /d %~dp0\frontend && npm run dev"
 

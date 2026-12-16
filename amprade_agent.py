@@ -93,7 +93,8 @@ class AmpradeAgent:
                     risk_logger.critical(
                         f"MEMORY LEAK DETECTED: {mem_mb:.1f}MB exceeds 4GB limit. Shutting down."
                     )
-                    self.stop()
+                    await self.stop()
+                    return
 
             except Exception as e:
                 logger.error(f"Telemetry loop error: {e}")
@@ -356,7 +357,7 @@ class AmpradeAgent:
             logger.info("Agent tasks cancelled.")
         except Exception as e:
             logger.critical(f"FATAL AGENT CRASH: {e}")
-            self.stop()
+            await self.stop()
 
     async def stop(self) -> None:
         logger.info("Initiating graceful shutdown...")
@@ -368,8 +369,11 @@ class AmpradeAgent:
         except Exception as exc:
             logger.warning(f"State flush failed during shutdown: {exc}")
 
+        # stop() can run inside one of these tasks, don't cancel that one
+        current = asyncio.current_task()
         for task in self.tasks:
-            task.cancel()
+            if task is not current:
+                task.cancel()
 
         try:
             await self.market_engine.stop()

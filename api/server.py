@@ -3,15 +3,16 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from datetime import datetime
 from typing import Any
 
 import csv
 import io
 
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 import config
 from api.agent_runtime import AgentRuntime
@@ -32,10 +33,25 @@ app = FastAPI(
     description="Control & telemetry plane for the AMPRADE crypto bot.",
 )
 
-# open CORS for the local React dev server
+# only pages opened from this computer can use the API
+LOCAL_ORIGIN = r"https?://(localhost|127\.0\.0\.1)(:\d+)?"
+
+
+def _origin_allowed(origin: str | None) -> bool:
+    # curl and scripts don't send an origin
+    return origin is None or re.fullmatch(LOCAL_ORIGIN, origin) is not None
+
+
+@app.middleware("http")
+async def _block_other_sites(request: Request, call_next) -> Response:
+    if not _origin_allowed(request.headers.get("origin")):
+        return JSONResponse({"detail": "Origin not allowed"}, status_code=403)
+    return await call_next(request)
+
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origin_regex=LOCAL_ORIGIN,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -479,6 +495,9 @@ async def _start_broadcast_loop() -> None:
 
 @app.websocket("/ws")
 async def ws_telemetry(ws: WebSocket) -> None:
+    if not _origin_allowed(ws.headers.get("origin")):
+        await ws.close(code=1008)
+        return
     await _ws_mgr.connect(ws)
 
     async def _heartbeat() -> None:

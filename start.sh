@@ -43,7 +43,7 @@ if lsof -ti tcp:8000 >/dev/null 2>&1; then
 fi
 
 log "Starting backend (FastAPI on :8000)..."
-python -m uvicorn api.server:app --host 0.0.0.0 --port 8000 >>logs/backend.log 2>&1 &
+python -m uvicorn api.server:app --host 127.0.0.1 --port 8000 >>logs/backend.log 2>&1 &
 BACK_PID=$!
 log "  backend PID=$BACK_PID"
 
