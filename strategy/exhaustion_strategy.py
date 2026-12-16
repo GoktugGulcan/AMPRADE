@@ -6,36 +6,12 @@ from utils.logger import get_logger
 
 logger = get_logger(__name__)
 
-ATR_PCT_MIN = 0.50  # minimum atr_percentile for any trade
+ATR_PCT_MIN = 0.50
 
 
+# Waits for a panic or euphoria spike, then enters when momentum turns
+# Raises ValueError for assets without validated params
 class ExhaustionStrategy(BaseStrategy):
-    """
-    Two-Stage Exhaustion Detector.
-
-    Stage 1 — Panic/Euphoria within last `lookback` bars (vol elevated):
-      Long:  min(Z) over window < -z_threshold AND min(RSI) < rsi_threshold
-      Short: max(Z) over window > +z_threshold AND max(RSI) > 100-rsi_threshold
-      AND atr_percentile > atr_pct_min (volatility regime confirmed)
-
-    Stage 2 — Momentum reversal at the current bar:
-      Long:  acceleration > 0  (downside momentum decelerating)
-      Short: acceleration < 0  (upside momentum decelerating)
-
-    Regime filter (any trade):
-      |dist_sma_200_z| > sma200z_threshold AND ADX < adx_max
-
-    Risk: SL = sl_mult × ATR, TP = tp_mult × ATR, max_holding = max_holding_candles
-
-    Parameter resolution priority:
-      1. Explicit kwargs (used by parameter sweep scripts)
-      2. config.PER_ASSET_PARAMS[asset] when `asset` is provided
-      3. Module-level config defaults (SOL-tuned)
-
-    Passing `asset` for an entry that has no validated params raises ValueError —
-    refusing to trade with unvalidated SOL params on a different asset.
-    """
-
     def __init__(
         self,
         asset: Optional[str] = None,
@@ -51,7 +27,7 @@ class ExhaustionStrategy(BaseStrategy):
     ):
         self.asset = asset
 
-        # Per-asset overrides win, then explicit kwargs win on top of those.
+        # explicit args override the per-asset params
         per_asset: dict = {}
         if asset is not None:
             if asset not in cfg.PER_ASSET_PARAMS:

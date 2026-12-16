@@ -1,20 +1,5 @@
-"""
-backfill_newsapi.py — One-time backfill of 30 days of crypto news via NewsAPI.
-
-Usage
------
-    python backfill_newsapi.py
-
-What it does
-------------
-1. Queries NewsAPI for the last 30 days of crypto headlines
-2. Inserts articles into SentimentStore (deduplication handled automatically)
-3. Runs FinBERT sentiment scoring on all new articles
-4. After completion, run train_lstm_news.py to retrain with real sentiment data
-
-NewsAPI free tier: 100 req/day, 30-day lookback, 100 articles/page.
-Strategy: 4 keyword groups × up to 7 pages each = ~28 requests total.
-"""
+# Backfills the last 30 days of crypto news
+# Run: python backfill_newsapi.py
 
 import asyncio
 import os
@@ -32,7 +17,6 @@ logger = get_logger("newsapi_backfill")
 
 _NEWSAPI_URL = "https://newsapi.org/v2/everything"
 
-# Keyword groups — broad enough to get volume, specific enough to be relevant
 _QUERIES = [
     "Solana OR SOL crypto",
     "Bitcoin OR BTC price",
@@ -40,7 +24,6 @@ _QUERIES = [
     "crypto market sentiment",
 ]
 
-# Source credibility weights reused from config
 _SOURCE_WEIGHTS = {
     "coindesk.com":        1.0,
     "cointelegraph.com":   0.9,
@@ -81,10 +64,6 @@ def _fetch_page(query: str, from_dt: datetime, to_dt: datetime, page: int) -> di
 
 
 def backfill(days: int = 29) -> int:
-    """
-    Fetches up to `days` days of articles and inserts into SentimentStore.
-    Returns total new articles inserted.
-    """
     if not NEWS_API_KEY:
         logger.error("NEWS_API_KEY not set in .env — aborting.")
         return 0
@@ -142,16 +121,16 @@ def backfill(days: int = 29) -> int:
                 f"{inserted_this_page} new  (total so far: {total_inserted})"
             )
 
-            # NewsAPI free tier: only 100 results per query regardless of pages
+            # free tier returns max 100 results per query
             total_results = data.get("totalResults", 0)
             if page * 100 >= min(total_results, 100):
                 break
 
             page += 1
-            time.sleep(0.5)  # polite rate limiting
+            time.sleep(0.5)  # rate limit
 
         logger.info(f"  Subtotal after '{query}': {total_inserted} articles in DB")
-        time.sleep(1.0)  # between queries
+        time.sleep(1.0)
 
     logger.info(
         f"\nBackfill complete. "
@@ -162,7 +141,6 @@ def backfill(days: int = 29) -> int:
 
 
 async def score_all():
-    """Scores all unprocessed articles with FinBERT."""
     store     = SentimentStore()
     processor = SentimentProcessor(store)
     unscored  = len(store.get_unprocessed())

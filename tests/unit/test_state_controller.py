@@ -1,4 +1,3 @@
-"""Unit tests for SystemStateController singleton and priority logic."""
 import pytest
 import asyncio
 from engines.state_controller import SystemStateController
@@ -6,7 +5,6 @@ from engines.state_controller import SystemStateController
 
 @pytest.fixture
 def ctrl():
-    """Each test gets a fresh (non-singleton) controller instance."""
     c = SystemStateController.__new__(SystemStateController)
     c._init_state()
     return c
@@ -27,7 +25,7 @@ class TestStateController:
     def test_update_state_no_change_does_not_increment(self, ctrl):
         asyncio.run(ctrl.update_state("shock_mode_active", False, source="test"))
         v1 = asyncio.run(ctrl.update_state("shock_mode_active", False, source="test"))
-        assert v1 == 0  # no real change → version stays 0
+        assert v1 == 0
 
     def test_get_flag_returns_value(self, ctrl):
         asyncio.run(ctrl.update_state("current_regime", "RANGE", source="test"))

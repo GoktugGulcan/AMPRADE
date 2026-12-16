@@ -1,4 +1,3 @@
-"""Unit tests for SentimentFeatureBuilder."""
 import pytest
 import tempfile
 import pandas as pd
@@ -41,11 +40,10 @@ class TestSentimentFeatureBuilder:
         assert len(df) == 5
 
     def test_build_for_index_no_lookahead(self, store_with_data):
-        """Candles before any news should have zero features."""
         store, base = store_with_data
         builder = SentimentFeatureBuilder(store, lookback_hours=2)
 
-        # Use timestamps BEFORE any data was inserted
+        # before any news was added
         early_index = pd.date_range(
             start=base - timedelta(hours=10),
             periods=3,
@@ -67,10 +65,10 @@ class TestSentimentFeatureBuilder:
 
     def test_clip_features_bounds(self):
         raw = {
-            "agg_nis":        10.0,   # should clip to 3.0
-            "velocity":       -1.0,   # should clip to 0.0
-            "momentum":       -5.0,   # should clip to -3.0
-            "polarity_ratio":  2.0,   # should clip to 1.0
+            "agg_nis":        10.0,
+            "velocity":       -1.0,
+            "momentum":       -5.0,
+            "polarity_ratio":  2.0,
         }
         clipped = SentimentFeatureBuilder.clip_features(raw)
         assert clipped["agg_nis"]        == pytest.approx(3.0)

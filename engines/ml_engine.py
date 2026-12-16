@@ -12,17 +12,11 @@ logger = get_logger("ml_engine")
 
 
 class AdaptiveMLEngine:
-    """
-    Layer 3: Adaptive ML Engine.
-    Wraps the core XGBoost Gate.
-    Adds Formal Drift Severity, Math-based Health Score, and Explainability.
-    """
-
     def __init__(self):
         self.gate = MLGate()
         self.running = False
 
-        # Try to load a pre-trained model; fall back to passthrough if absent
+        # without a model file every signal passes
         self._model_loaded = False
         try:
             self.gate.load()
@@ -31,28 +25,16 @@ class AdaptiveMLEngine:
         except FileNotFoundError:
             logger.warning("No pre-trained ML Gate model found. Running in passthrough mode.")
 
-        # Adaptive thresholds
         self.base_threshold = ML_BASE_REJECT_THRESHOLD
         self.current_threshold = self.base_threshold
         self.size_multiplier = 1.0
 
-        # Trade history for Health Score
         self.recent_trades: list[dict] = []
 
-        # Feature drift baseline (populated from real signal bars)
         self.baseline_features = {"rsi": 30.0, "atr_pct": 0.5, "z_score": -2.5}
         self.recent_features: collections.deque = collections.deque(maxlen=100)
 
-    # ------------------------------------------------------------------
-    # Health score (real metrics when trades exist, neutral otherwise)
-    # ------------------------------------------------------------------
-
     def _calculate_model_health(self) -> float:
-        """
-        Health = 0.35*sharpe_proxy + 0.25*profit_factor + 0.2*winrate
-                - 0.10*calibration_error - 0.10*drawdown_exposure
-        All sub-scores are normalized to [0, 100].
-        """
         if len(self.recent_trades) < 10:
             return 100.0
 
@@ -68,12 +50,10 @@ class AdaptiveMLEngine:
         norm_pf      = min(100.0, (pf / 2.0) * 100)
         norm_winrate = winrate * 100
 
-        # Calibration error: mean absolute difference between gate probability and outcome
         probs    = [t.get("ml_prob", 0.5) for t in self.recent_trades]
         outcomes = [1.0 if t["pnl"] > 0 else 0.0 for t in self.recent_trades]
         calib_error = float(np.mean(np.abs(np.array(probs) - np.array(outcomes)))) * 100
 
-        # Max adverse excursion proxy: average loss as fraction of balance
         avg_loss_pct = (gross_loss / len(losses) / 1000.0 * 100) if losses else 0.0
 
         health = (
@@ -97,10 +77,6 @@ class AdaptiveMLEngine:
         size: float = 0.0,
         reason: str = "",
     ):
-        """
-        Called by the executor after a trade closes to update health tracking
-        and feed the /trades.csv + /equity-curve endpoints.
-        """
         from datetime import datetime as _dt
         self.recent_trades.append({
             "timestamp":   _dt.utcnow().isoformat(),
@@ -116,19 +92,14 @@ class AdaptiveMLEngine:
         if len(self.recent_trades) > 200:
             self.recent_trades = self.recent_trades[-200:]
 
-    # ------------------------------------------------------------------
-    # Drift monitoring loop
-    # ------------------------------------------------------------------
-
     async def _drift_monitoring_loop(self):
-        """Monitors feature distribution shift and applies Formal Drift Severity Protocol."""
         while self.running:
             await asyncio.sleep(60)
 
             health = self._calculate_model_health()
             await state_controller.update_state("ml_model_health", health, source="ml_engine")
 
-            # KL-divergence proxy: compare recent feature means vs baseline
+            # compare recent feature means with the baseline
             if len(self.recent_features) >= 20:
                 recent_arr = np.array([
                     [f.get("rsi", 50.0) / 100.0,
@@ -173,25 +144,13 @@ class AdaptiveMLEngine:
             self.size_multiplier = new_size_mult
             await state_controller.update_state("ml_drift_severity", severity, source="ml_engine")
 
-    # ------------------------------------------------------------------
-    # Signal evaluation
-    # ------------------------------------------------------------------
-
     async def evaluate_signal(self, features: dict, action: str = "long") -> dict:
-        """
-        Evaluates a signal using the real XGBoost gate (or passthrough if not loaded).
-        Returns a detailed decision dict with explainability.
-
-        features: dict with keys matching MLGate.FEATURE_COLS
-        action: "long" or "short"
-        """
         self.recent_features.append({
             "rsi":     features.get("rsi", 50.0),
             "atr_pct": features.get("atr_percentile", 0.5),
             "z_score": features.get("close_z_score", 0.0),
         })
 
-        # P1 → P3 state check
         state_check = await state_controller.check_execution_allowed()
         if not state_check["allowed"]:
             return {
@@ -205,16 +164,13 @@ class AdaptiveMLEngine:
                 ),
             }
 
-        # Regime adjustment
         regime = await state_controller.get_flag("current_regime")
         regime_penalty = 0.05 if regime == "RANGE" else 0.0
         final_threshold = self.current_threshold + regime_penalty
 
-        # Real ML prediction
         if self._model_loaded:
             prob = self.gate.predict(features, action)
         else:
-            # Passthrough: approve all signals when model is absent
             prob = 1.0
 
         approved = prob >= final_threshold

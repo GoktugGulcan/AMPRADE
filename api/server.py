@@ -1,16 +1,4 @@
-"""
-AMPRADE Control API
-===================
-
-FastAPI surface for the AMPRADE trading bot. Lets the React dashboard:
-  - read live state, equity, positions, trades
-  - mutate runtime config (strategy params, ML/LSTM toggles, active assets)
-  - start / stop the agent
-  - subscribe to a real-time WebSocket feed
-
-Run:
-    uvicorn api.server:app --host 0.0.0.0 --port 8000 --reload
-"""
+# Run: uvicorn api.server:app --port 8000
 from __future__ import annotations
 
 import asyncio
@@ -44,7 +32,7 @@ app = FastAPI(
     description="Control & telemetry plane for the AMPRADE crypto bot.",
 )
 
-# Wide-open CORS so the local React dev server can hit us.
+# open CORS for the local React dev server
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -54,10 +42,6 @@ app.add_middleware(
 )
 
 app.include_router(settings_router)
-
-# ---------------------------------------------------------------------------
-# Lifecycle
-# ---------------------------------------------------------------------------
 
 _runtime = AgentRuntime.instance()
 _price_loader = PriceLoader()
@@ -84,10 +68,6 @@ async def _on_shutdown() -> None:
     if _runtime.is_running:
         await _runtime.stop()
 
-
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
 
 def _config_snapshot() -> ConfigSnapshot:
     return ConfigSnapshot(
@@ -122,11 +102,8 @@ def _config_snapshot() -> ConfigSnapshot:
     )
 
 
+# order of the checks matters
 def _derive_system_state(flags: dict, agent_running: bool) -> str:
-    """
-    Compute a single coarse system state for the UI banner. Order matters:
-    NOT_RUNNING > NO_DATA > WARMING_UP > SIGNAL_TRIGGERED > WAITING_FOR_SIGNAL.
-    """
     if not agent_running:
         return "NOT_RUNNING"
     warmup = flags.get("warmup_progress") or {}
@@ -136,7 +113,6 @@ def _derive_system_state(flags: dict, agent_running: bool) -> str:
             return "NO_DATA"
         if "WARMING_UP" in states:
             return "WARMING_UP"
-    # Any per-asset diagnostic with a non-flat action means a fresh signal
     for k, v in flags.items():
         if k.startswith("diagnostic_") and isinstance(v, dict):
             if v.get("action") not in (None, "flat"):
@@ -159,7 +135,6 @@ async def _state_snapshot() -> StateSnapshot:
     rec    = str(risk.recovery_mode)    if risk else "NORMAL"
     dd_pct = ((max_eq - equity) / max_eq * 100.0) if max_eq > 0 else 0.0
 
-    # Article count drives the news-data progress bar
     news_count = 0
     if agent and getattr(agent, "_news_store", None):
         try:
@@ -167,7 +142,6 @@ async def _state_snapshot() -> StateSnapshot:
         except Exception:
             news_count = 0
 
-    # Convert position dict to list for consistent rendering on the FE
     positions_list = [
         {"asset": asset, **(pos if isinstance(pos, dict) else {})}
         for asset, pos in open_positions.items()
@@ -193,10 +167,6 @@ async def _state_snapshot() -> StateSnapshot:
 
 
 def _apply_config_patch(patch: ConfigPatch) -> dict[str, Any]:
-    """
-    Hot-patch the running config module attrs and re-build the strategy.
-    Returns a dict of {field: new_value} for each field actually changed.
-    """
     changed: dict[str, Any] = {}
     field_to_attr = {
         "sl_atr_multiplier":   "SL_ATR_MULTIPLIER",
@@ -222,7 +192,7 @@ def _apply_config_patch(patch: ConfigPatch) -> dict[str, Any]:
         changed[attr] = new_val
         logger.info(f"[CONFIG PATCH] {attr}: {old} -> {new_val}")
 
-    # Drop per-asset strategy cache so the next bar picks up new params
+    # so the next bar uses the new params
     agent = _runtime.get_agent()
     if agent is not None and changed:
         agent.invalidate_strategy_cache()
@@ -230,10 +200,6 @@ def _apply_config_patch(patch: ConfigPatch) -> dict[str, Any]:
 
     return changed
 
-
-# ---------------------------------------------------------------------------
-# Routes — Read
-# ---------------------------------------------------------------------------
 
 @app.get("/", tags=["meta"])
 async def root() -> dict:
@@ -247,8 +213,6 @@ async def root() -> dict:
 
 @app.get("/health", tags=["meta"])
 async def health() -> dict:
-    """Liveness + readiness. Reports agent status and per-asset coverage so
-    a uptime monitor can detect a stuck market feed."""
     agent = _runtime.get_agent()
     market_assets_covered: list[str] = []
     if agent is not None:
@@ -325,7 +289,6 @@ async def get_metrics() -> MetricsSnapshot:
 
 @app.get("/trades.csv", tags=["state"])
 async def export_trades_csv() -> StreamingResponse:
-    """Stream the recent_trades buffer as a CSV download."""
     agent = _runtime.get_agent()
     rows: list[dict] = []
     if agent and agent.ml_engine and agent.ml_engine.recent_trades:
@@ -350,11 +313,6 @@ async def export_trades_csv() -> StreamingResponse:
 
 @app.get("/equity-curve", tags=["state"])
 async def equity_curve() -> dict:
-    """
-    Reconstruct an equity curve from recent_trades. Returns x/y points the
-    React chart can plot directly. If no trades are closed yet, returns the
-    starting balance as a single point.
-    """
     starting = float(config.STARTING_BALANCE)
     agent = _runtime.get_agent()
     points: list[dict] = [{"ts": None, "equity": starting, "pnl": 0.0}]
@@ -383,10 +341,6 @@ async def list_supported_assets() -> dict:
 
 @app.get("/candles/{asset:path}", response_model=CandleResponse, tags=["market"])
 async def get_candles(asset: str, tf: str = config.TF_SIGNAL, limit: int = 200) -> CandleResponse:
-    """
-    Returns the live in-memory candle buffer for an asset/timeframe.
-    Falls back to PriceLoader cache if the agent is not running.
-    """
     agent = _runtime.get_agent()
     candles: list[dict] = []
 
@@ -408,7 +362,7 @@ async def get_candles(asset: str, tf: str = config.TF_SIGNAL, limit: int = 200) 
             ]
 
     if not candles:
-        # Fallback to disk-cached historical
+        # agent not running, use cached data
         try:
             df = _price_loader.fetch_historical_data(symbol=asset, timeframe=tf, limit=limit)
             df = df.tail(limit).reset_index()
@@ -430,10 +384,6 @@ async def get_candles(asset: str, tf: str = config.TF_SIGNAL, limit: int = 200) 
     return CandleResponse(asset=asset, timeframe=tf, candles=candles)
 
 
-# ---------------------------------------------------------------------------
-# Routes — Mutate
-# ---------------------------------------------------------------------------
-
 @app.post("/agent/start", tags=["agent"])
 async def start_agent() -> dict:
     try:
@@ -450,13 +400,9 @@ async def stop_agent() -> dict:
         raise HTTPException(500, f"Agent stop failed: {exc}")
 
 
+# only validated assets are allowed
 @app.post("/assets/active", tags=["assets"])
 async def set_active_assets(req: AssetActivationRequest) -> dict:
-    """
-    Replace the active asset list. Each asset must:
-      1. Be in SUPPORTED_ASSETS
-      2. Have a validated entry in PER_ASSET_PARAMS (else trading is unsafe)
-    """
     invalid: list[str] = []
     unvalidated: list[str] = []
     for a in req.assets:
@@ -477,7 +423,7 @@ async def set_active_assets(req: AssetActivationRequest) -> dict:
     config.ACTIVE_ASSETS = list(req.assets)
     await state_controller.update_state("active_assets", list(req.assets), source="api")
 
-    # Trigger market engine warmup for any new asset
+    # warm up data for new assets
     agent = _runtime.get_agent()
     if agent is not None:
         for a in req.assets:
@@ -485,10 +431,6 @@ async def set_active_assets(req: AssetActivationRequest) -> dict:
 
     return {"ok": True, "active": list(req.assets)}
 
-
-# ---------------------------------------------------------------------------
-# WebSocket — live telemetry
-# ---------------------------------------------------------------------------
 
 class _ConnectionManager:
     def __init__(self) -> None:
@@ -517,7 +459,6 @@ _ws_mgr = _ConnectionManager()
 
 
 async def _broadcast_loop() -> None:
-    """Periodically pushes a state snapshot to every WebSocket subscriber."""
     while True:
         try:
             await asyncio.sleep(2.0)
@@ -541,7 +482,7 @@ async def ws_telemetry(ws: WebSocket) -> None:
     await _ws_mgr.connect(ws)
 
     async def _heartbeat() -> None:
-        # Server-initiated ping every 20s — surfaces dead connections faster
+        # ping every 20s to catch dead connections
         try:
             while True:
                 await asyncio.sleep(20)
@@ -554,7 +495,7 @@ async def ws_telemetry(ws: WebSocket) -> None:
         snapshot = await _state_snapshot()
         await ws.send_text(json.dumps({"type": "state", "data": snapshot.model_dump()}, default=str))
         while True:
-            await ws.receive_text()  # keep-alive: any client message is fine
+            await ws.receive_text()  # keep-alive
     except WebSocketDisconnect:
         _ws_mgr.disconnect(ws)
     except Exception as exc:

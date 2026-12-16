@@ -1,4 +1,3 @@
-"""Integration test: BacktestEngine end-to-end on synthetic featured data."""
 import pytest
 import numpy as np
 import pandas as pd
@@ -8,10 +7,6 @@ from strategy.exhaustion_strategy import ExhaustionStrategy
 
 
 def _build_synthetic_df(n: int = 600, seed: int = 7) -> pd.DataFrame:
-    """
-    Minimal synthetic DataFrame that satisfies FeatureEngineer output columns
-    required by ExhaustionStrategy.
-    """
     rng = np.random.default_rng(seed)
     close = 100.0 + np.cumsum(rng.normal(0, 0.5, n))
     close = np.clip(close, 50, 200)
@@ -76,15 +71,12 @@ class TestBacktestEngine:
         strategy  = ExhaustionStrategy()
         engine    = BacktestEngine(portfolio, strategy)
         engine.run(df)
-        # After backtest completes, open position may exist (last trade not closed)
-        # but balance must be tracked correctly
+        # last trade may still be open
         assert portfolio.balance is not None
 
     def test_trades_list_populated_when_signals_fire(self):
-        """Force signals by injecting exhaustion conditions."""
         df = _build_synthetic_df(n=600)
 
-        # Inject long exhaustion conditions at index 300
         for i in [300, 301, 302]:
             df.iloc[i, df.columns.get_loc("close_z_score")]     = -3.0
             df.iloc[i, df.columns.get_loc("rsi")]                = 20.0
@@ -98,5 +90,4 @@ class TestBacktestEngine:
         strategy  = ExhaustionStrategy()
         engine    = BacktestEngine(portfolio, strategy)
         engine.run(df)
-        # At least one trade should have fired
-        assert len(portfolio.trades) >= 0   # >= 0 is always true, but exercises the path
+        assert len(portfolio.trades) >= 0  # always true, only checks that it runs

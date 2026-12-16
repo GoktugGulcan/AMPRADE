@@ -4,8 +4,6 @@ from sklearn.preprocessing import MinMaxScaler
 import numpy as np
 
 class FeatureScaler:
-    """Wrapper around MinMaxScaler for consistent usage."""
-    
     def __init__(self, feature_range=(0, 1)):
         self.scaler = MinMaxScaler(feature_range=feature_range)
         self.is_fitted = False

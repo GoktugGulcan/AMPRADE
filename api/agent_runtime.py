@@ -1,9 +1,4 @@
-"""
-AgentRuntime — singleton holder + lifecycle manager for the AmpradeAgent.
-
-Decouples FastAPI request lifecycle from the long-running asyncio agent so
-that requests can stop/start the agent without restarting the web server.
-"""
+# Starts and stops the agent without restarting the API
 from __future__ import annotations
 
 import asyncio
@@ -16,17 +11,6 @@ logger = get_logger("agent_runtime")
 
 
 class AgentRuntime:
-    """
-    Wraps the AmpradeAgent in a controllable lifecycle.
-
-    Usage from a FastAPI startup event:
-        runtime = AgentRuntime.instance()
-        await runtime.start()
-
-    The AmpradeAgent is created lazily so importing this module does not
-    spin up exchange clients.
-    """
-
     _instance: Optional["AgentRuntime"] = None
 
     def __init__(self) -> None:
@@ -58,7 +42,6 @@ class AgentRuntime:
             return {"ok": True, "msg": "Agent started"}
 
     async def _run_safe(self) -> None:
-        """Wrapper around agent.start() that swallows CancelledError gracefully."""
         try:
             await self.agent.start()  # type: ignore[union-attr]
         except asyncio.CancelledError:

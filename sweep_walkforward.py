@@ -1,28 +1,5 @@
-"""
-sweep_walkforward.py — Walk-forward parameter optimization (per asset).
-
-HOW TO RUN:
-    python sweep_walkforward.py [--candles N] [--asset SYMBOL]
-
-Examples:
-    python sweep_walkforward.py                           # SOL/USDT default
-    python sweep_walkforward.py --asset BTC/USDT
-    python sweep_walkforward.py --asset ETH/USDT --candles 17500
-
-Splits the chosen asset's 6mo data 60/40:
-  - In-sample (IS, first 60%):  sweep all combinations, measure performance.
-  - Out-of-sample (OOS, last 40%): re-test the same combinations.
-A combination is "robust" if it is profitable in BOTH windows.
-
-Output CSVs are namespaced per asset:
-    sweep_walkforward_<asset_safe>_is.csv
-    sweep_walkforward_<asset_safe>_oos.csv
-    sweep_walkforward_<asset_safe>_merged.csv
-
-Why this matters: a single-pass sweep (sweep_params.py) finds the best
-combination for the WHOLE history, but that's "winner's curse" — the best
-of N random outcomes. Walk-forward proves the edge persists in unseen data.
-"""
+# Finds params that work on both the first 60% and the last 40% of data
+# Run: python sweep_walkforward.py [--candles N] [--asset SYMBOL]
 
 import argparse
 import itertools
@@ -50,7 +27,6 @@ ParamCombo = namedtuple(
 
 
 def _grid() -> list[ParamCombo]:
-    """Tightened grid focused on the winning region from sweep_params.py."""
     z_grid        = [2.75, 3.0, 3.25]
     rsi_grid      = [25, 28, 30]
     lookback_grid = [3, 5]
@@ -174,7 +150,6 @@ def main() -> None:
     oos_df.to_csv(oos_csv, index=False)
     logger.info(f"Saved {is_csv} and {oos_csv}")
 
-    # Join on parameter columns
     keys = ["z", "rsi", "lookback", "tp_mult", "sl_mult"]
     merged = is_df.merge(oos_df, on=keys, suffixes=("_is", "_oos"))
 
@@ -189,7 +164,7 @@ def main() -> None:
 
     merged.to_csv(f"sweep_walkforward_{asset_safe}_merged.csv", index=False)
 
-    # Robust = profitable IS AND profitable OOS AND PF >= 1.0 in both
+    # must be profitable in both windows
     robust = merged[
         (merged["return_pct_is"]   >  0) &
         (merged["return_pct_oos"]  >  0) &

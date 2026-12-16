@@ -32,51 +32,37 @@ shock_logger = get_logger("shock_events",     log_file="shocks.log")
 
 
 class AmpradeAgent:
-    """
-    Main Async Orchestrator for the 4-Layer Enterprise Architecture.
-    Handles component lifecycles, global event cues, and basic telemetry.
-    """
-
     def __init__(self):
         self.running = False
 
-        # Async queues
         self.market_event_queue  = asyncio.Queue(maxsize=100)
         self.execution_queue     = asyncio.Queue(maxsize=20)
 
-        # Engines
         self.market_engine   = MarketEngine(self.market_event_queue)
         self.ml_engine       = AdaptiveMLEngine()
         self.feature_engineer = FeatureEngineer()
-        # Per-asset strategy cache: each asset uses its own validated params.
-        # Populated lazily via _get_strategy(asset).
+        # each asset uses its own validated params
         self._strategies: dict[str, ExhaustionStrategy] = {}
 
-        # Signal-frequency telemetry: lets the UI display "last signal X ago"
-        # and average cadence so users do not assume the bot is broken when
-        # it is simply waiting for a clean exhaustion setup.
-        self._signal_history: list[dict] = []   # {ts, asset, action}
+        self._signal_history: list[dict] = []  # {ts, asset, action}
         self._scan_count: int = 0
         self._first_scan_ts: Optional[str] = None
 
-        # Layer 4
         self.risk_engine     = RiskEngine()
         self.portfolio_engine = PortfolioEngine(self.risk_engine)
         self.execution_engine = ExecutionEngine(
             self.execution_queue, self.risk_engine, self.ml_engine
         )
 
-        # Late-bind executor into portfolio so it can read real position count
+        # executor is created later, so bind it here
         self.portfolio_engine.set_execution_engine(self.execution_engine)
 
         self.governance_monitor = GovernanceMonitor(self)
 
-        # News infrastructure — shared SQLite store
         self._news_store     = SentimentStore()
         self.news_collector  = NewsCollector(self._news_store)
         self.news_processor  = SentimentProcessor(self._news_store)
 
-        # LSTM inference engine (replaces rule-based signal loop as primary)
         self.lstm_engine = LSTMEngine(
             market_engine    = self.market_engine,
             portfolio_engine = self.portfolio_engine,
@@ -85,10 +71,6 @@ class AmpradeAgent:
         )
 
         self.tasks: list[asyncio.Task] = []
-
-    # ------------------------------------------------------------------
-    # Telemetry
-    # ------------------------------------------------------------------
 
     async def _telemetry_loop(self):
         process = psutil.Process(os.getpid())
@@ -118,10 +100,6 @@ class AmpradeAgent:
 
             await asyncio.sleep(60)
 
-    # ------------------------------------------------------------------
-    # Queue backpressure monitor
-    # ------------------------------------------------------------------
-
     async def _event_queue_monitor(self):
         while self.running:
             mq = self.market_event_queue.qsize()
@@ -132,12 +110,7 @@ class AmpradeAgent:
                 logger.warning(f"Execution Queue Backpressure: {xq}/20.")
             await asyncio.sleep(5)
 
-    # ------------------------------------------------------------------
-    # Faz 2: Real Exhaustion Signal Loop
-    # ------------------------------------------------------------------
-
     def _get_strategy(self, asset: str) -> ExhaustionStrategy:
-        """Lazy per-asset strategy. Raises if asset is not validated."""
         if asset not in self._strategies:
             self._strategies[asset] = ExhaustionStrategy(asset=asset)
             logger.info(
@@ -149,18 +122,12 @@ class AmpradeAgent:
         return self._strategies[asset]
 
     def invalidate_strategy_cache(self, asset: Optional[str] = None) -> None:
-        """Drop cached strategies so a config patch takes effect on next bar."""
         if asset is None:
             self._strategies.clear()
         else:
             self._strategies.pop(asset, None)
 
     async def _scan_asset_for_signal(self, asset: str) -> None:
-        """
-        Run one bar's signal pipeline for a single asset.
-        Pipeline: OHLCV buffer -> features -> ExhaustionStrategy -> (optional MLGate)
-                  -> portfolio approval -> sizing -> execution queue.
-        """
         signal_tf = TF_SIGNAL
 
         df_raw = self.market_engine.get_ohlcv_dataframe(asset, signal_tf)
@@ -185,8 +152,7 @@ class AmpradeAgent:
         signal = strategy.generate_signal(df_featured)
         current_bar = df_featured.iloc[-1]
 
-        # Always publish per-asset diagnostics so the UI can show why
-        # there's no signal (Z too small, regime wrong, etc.)
+        # publish diagnostics even when there is no signal
         await state_controller.update_state(
             f"diagnostic_{asset}",
             {
@@ -204,13 +170,12 @@ class AmpradeAgent:
         if signal["action"] == "flat":
             return
 
-        # Track signal cadence so the UI can show "last signal: 3h ago"
         self._signal_history.append({
             "ts":     datetime.utcnow().isoformat(),
             "asset":  asset,
             "action": signal["action"],
         })
-        # Cap history at 200 to keep memory bounded
+        # keep the last 200
         if len(self._signal_history) > 200:
             self._signal_history = self._signal_history[-200:]
         await self._publish_signal_stats()
@@ -225,7 +190,7 @@ class AmpradeAgent:
             f"Price={current_price:.4f}"
         )
 
-        # ML Gate (only when enabled — currently off, see config.ML_GATE_ENABLED)
+        # off by default, see config.ML_GATE_ENABLED
         if ML_GATE_ENABLED:
             ml_eval = await self.ml_engine.evaluate_signal(
                 current_bar.to_dict(), action=signal["action"]
@@ -234,7 +199,6 @@ class AmpradeAgent:
                 logger.info(f"[ML GATE:{asset}] Rejected: {ml_eval['explainability']}")
                 return
         else:
-            # Passthrough: rule-based signal IS the edge
             ml_eval = {
                 "approved": True,
                 "ml_prob": signal.get("confidence", 1.0),
@@ -275,18 +239,8 @@ class AmpradeAgent:
             logger.warning(f"[EXECUTOR:{asset}] Execution queue full. Order dropped.")
 
     async def _exhaustion_signal_loop(self):
-        """
-        Periodically checks every active asset for exhaustion signals.
-        Reads ACTIVE_ASSETS from state_controller each iteration so the
-        UI/API can hot-swap assets without restart.
-
-        Scans run every 60s (price polling cadence) so the UI's last_scan
-        timestamp updates often enough to look alive. The strategy itself
-        only generates a signal when a fresh 15m bar closes with the right
-        microstructure — typical cadence ~1 trade per 5 days on SOL/USDT.
-        """
         SCAN_INTERVAL_SEC = 60
-        # Give the market engine a moment to warm up its first buffer
+        # let the market buffer fill first
         await asyncio.sleep(20)
 
         while self.running:
@@ -316,9 +270,7 @@ class AmpradeAgent:
             await asyncio.sleep(SCAN_INTERVAL_SEC)
 
     async def _publish_signal_stats(self) -> None:
-        """Push signal-cadence telemetry to state for the UI."""
         last = self._signal_history[-1] if self._signal_history else None
-        # Average gap (hours) between signals over the last ~50
         recent = self._signal_history[-50:]
         avg_gap_hours: float = 0.0
         if len(recent) >= 2:
@@ -340,7 +292,6 @@ class AmpradeAgent:
         )
 
     async def _publish_warmup_progress(self) -> None:
-        """Per-asset warmup % so the UI can show a real progress bar."""
         progress: dict[str, dict] = {}
         active = await state_controller.get_flag("active_assets") or list(ACTIVE_ASSETS)
         for asset in active:
@@ -367,10 +318,6 @@ class AmpradeAgent:
             "warmup_progress", progress, source="amprade_agent"
         )
 
-    # ------------------------------------------------------------------
-    # Lifecycle
-    # ------------------------------------------------------------------
-
     async def start(self):
         cfg_status = validate_config()
         logger.info(
@@ -389,17 +336,15 @@ class AmpradeAgent:
             asyncio.create_task(self._telemetry_loop()),
             asyncio.create_task(self._event_queue_monitor()),
             asyncio.create_task(self.market_engine.run()),
-            # News infrastructure (real data, replaces fake news_engine)
             asyncio.create_task(self.news_collector.run()),
             asyncio.create_task(self.news_processor.run()),
-            # ML layers
             asyncio.create_task(self.ml_engine.run()),
             asyncio.create_task(self.risk_engine.run()),
             asyncio.create_task(self.execution_engine.run()),
             asyncio.create_task(self.governance_monitor.run()),
-            # Primary signal: LSTM + news (runs when model is trained)
+            # only runs when the model is trained
             asyncio.create_task(self.lstm_engine.run()),
-            # Secondary signal: exhaustion rule (runs always as fallback)
+            # rule-based fallback, always on
             asyncio.create_task(self._exhaustion_signal_loop()),
         ]
 
@@ -414,7 +359,6 @@ class AmpradeAgent:
             self.stop()
 
     async def stop(self) -> None:
-        """Graceful async shutdown — cancels tasks and closes exchange."""
         logger.info("Initiating graceful shutdown...")
         self.running = False
         try:

@@ -21,7 +21,6 @@ export default function App() {
   const [showOnboarding, setShowOnboarding] = useState(false);
   const wsRef = useRef(null);
 
-  // initial fetches
   useEffect(() => {
     api.state().then(setState).catch(console.error);
     api.metrics().then(setMetrics).catch(console.error);
@@ -33,7 +32,7 @@ export default function App() {
     }).catch(() => {});
   }, []);
 
-  // periodic metrics refresh (state arrives over ws, metrics is HTTP only)
+  // metrics only come over http, so poll them
   useEffect(() => {
     const id = setInterval(() => {
       api.metrics().then(setMetrics).catch(() => {});
@@ -41,7 +40,6 @@ export default function App() {
     return () => clearInterval(id);
   }, []);
 
-  // websocket — exponential backoff is handled inside openStateSocket
   useEffect(() => {
     const ctrl = openStateSocket(
       (msg) => {

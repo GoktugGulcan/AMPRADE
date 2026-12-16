@@ -1,9 +1,3 @@
-"""Integration tests for the /settings endpoints.
-
-Uses a fresh per-test vault by monkeypatching the singleton getter.
-TestClient is deliberately not awaited — FastAPI's Starlette TestClient
-provides a sync interface that runs the async handlers internally.
-"""
 from __future__ import annotations
 
 from pathlib import Path
@@ -25,8 +19,7 @@ def isolated_vault(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SettingsV
 
 @pytest.fixture
 def client(isolated_vault: SettingsVault) -> TestClient:
-    # Import inside the fixture so the monkeypatched vault is in place when
-    # the routes module captures `get_default_vault`.
+    # import after the vault is patched
     from api.server import app
 
     return TestClient(app)
@@ -39,7 +32,7 @@ def test_get_settings_redacts_secrets(client: TestClient, isolated_vault: Settin
     assert r.status_code == 200
     body = r.json()
     assert body["secrets_set"]["binance_api_key"] is True
-    # No raw values anywhere in response
+    # raw values must not leak
     assert "should-not-leak" not in r.text
 
 
@@ -54,7 +47,7 @@ def test_post_secrets_writes_vault(client: TestClient, isolated_vault: SettingsV
     assert body["ok"] is True
     assert set(body["changed"]) == {"binance_api_key", "binance_api_secret"}
     assert isolated_vault.get("binance_api_key") == "k1"
-    assert config.BINANCE_API_KEY == "k1"  # runtime refreshed
+    assert config.BINANCE_API_KEY == "k1"
 
 
 @pytest.mark.integration

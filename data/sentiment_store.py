@@ -1,15 +1,4 @@
-"""
-SentimentStore — SQLite-backed persistence layer for news articles and
-their FinBERT sentiment scores.
-
-Schema
-------
-articles(id, title_hash, title, source, url, published_at, collected_at)
-sentiments(article_id, score, confidence, processed_at)
-
-All timestamps are stored as UTC ISO-8601 strings so they survive
-process restarts and are human-readable without extra tooling.
-"""
+# Stores news and sentiment scores in SQLite, timestamps are UTC
 
 import sqlite3
 import hashlib
@@ -31,11 +20,10 @@ logger = get_logger("sentiment_store")
 
 @dataclass(frozen=True)
 class SentimentWindow:
-    """Aggregated sentiment features for a single time window."""
-    agg_nis:       float   # decay-weighted NIS score
-    velocity:      float   # articles per hour (normalised 0-1)
-    momentum:      float   # agg_nis delta vs 4 h ago
-    polarity_ratio: float  # fraction of positive articles (0-1)
+    agg_nis:       float
+    velocity:      float  # articles per hour
+    momentum:      float  # change vs 4h ago
+    polarity_ratio: float  # share of positive articles
 
 
 def _title_hash(title: str) -> str:
@@ -50,22 +38,9 @@ def _source_weight(source: str) -> float:
 
 
 class SentimentStore:
-    """
-    Thread-safe (one connection per call via context manager) SQLite store.
-    Provides:
-      - insert_article()   : save a raw article (idempotent via title_hash)
-      - mark_sentiment()   : save FinBERT result for an article
-      - get_unprocessed()  : fetch articles not yet scored
-      - get_features()     : compute 4 aggregated sentiment features
-    """
-
     def __init__(self, db_path: str = DB_PATH):
         self.db_path = db_path
         self._init_db()
-
-    # ------------------------------------------------------------------
-    # Connection management
-    # ------------------------------------------------------------------
 
     @contextmanager
     def _conn(self):
@@ -79,10 +54,6 @@ class SentimentStore:
             raise
         finally:
             conn.close()
-
-    # ------------------------------------------------------------------
-    # Schema
-    # ------------------------------------------------------------------
 
     def _init_db(self) -> None:
         with self._conn() as conn:
@@ -111,10 +82,6 @@ class SentimentStore:
             """)
         logger.info(f"SentimentStore initialised at {self.db_path}")
 
-    # ------------------------------------------------------------------
-    # Write operations
-    # ------------------------------------------------------------------
-
     def insert_article(
         self,
         title: str,
@@ -122,10 +89,6 @@ class SentimentStore:
         published_at: datetime,
         url: str = "",
     ) -> Optional[int]:
-        """
-        Inserts an article. Returns the row id, or None if already exists.
-        Idempotent: duplicate titles are silently ignored.
-        """
         h = _title_hash(title)
         now = datetime.now(timezone.utc).isoformat()
         pub = published_at.astimezone(timezone.utc).isoformat()
@@ -148,7 +111,6 @@ class SentimentStore:
         score: float,
         confidence: float = 1.0,
     ) -> None:
-        """Saves FinBERT result. score in [-1, +1]."""
         now = datetime.now(timezone.utc).isoformat()
         with self._conn() as conn:
             conn.execute(
@@ -158,12 +120,7 @@ class SentimentStore:
                 (article_id, float(score), float(confidence), now),
             )
 
-    # ------------------------------------------------------------------
-    # Read operations
-    # ------------------------------------------------------------------
-
     def get_unprocessed(self, limit: int = 64) -> list[dict]:
-        """Returns articles without a sentiment score yet."""
         with self._conn() as conn:
             rows = conn.execute(
                 """SELECT a.id, a.title, a.source
@@ -176,22 +133,13 @@ class SentimentStore:
             ).fetchall()
         return [dict(r) for r in rows]
 
+    # only uses news published before as_of
     def get_features(
         self,
         as_of: datetime,
         lookback_hours: float = 4.0,
         momentum_lag_hours: float = 4.0,
     ) -> SentimentWindow:
-        """
-        Computes 4 aggregated sentiment features for a time window ending at `as_of`.
-
-        agg_nis        — decay-weighted sum of (score × source_weight)
-        velocity       — articles per hour normalised to [0,1] (cap=20/h)
-        momentum       — agg_nis(now) - agg_nis(now - momentum_lag)
-        polarity_ratio — fraction of positive-scored articles
-
-        Lookahead-safe: only articles with published_at < as_of are included.
-        """
         window_start = as_of - timedelta(hours=lookback_hours)
         lag_start    = as_of - timedelta(hours=lookback_hours + momentum_lag_hours)
         lag_end      = as_of - timedelta(hours=momentum_lag_hours)
@@ -207,10 +155,6 @@ class SentimentStore:
             momentum       = float(np.clip(current_nis - lagged_nis, -3.0, 3.0)),
             polarity_ratio = float(polarity),
         )
-
-    # ------------------------------------------------------------------
-    # Private helpers
-    # ------------------------------------------------------------------
 
     def _compute_nis(
         self,
@@ -265,7 +209,7 @@ class SentimentStore:
             ).fetchone()[0]
 
         articles_per_hour = count / max(hours, 1e-6)
-        return articles_per_hour / 20.0  # 20 articles/hour = 1.0 (normalised)
+        return articles_per_hour / 20.0  # 20 per hour = 1.0
 
     def _compute_polarity(self, start: datetime, end: datetime) -> float:
         start_iso = start.astimezone(timezone.utc).isoformat()

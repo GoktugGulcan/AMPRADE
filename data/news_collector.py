@@ -1,20 +1,4 @@
-"""
-NewsCollector — Async, multi-source crypto news fetcher.
-
-Sources
--------
-1. CryptoPanic REST API  (requires CRYPTOPANIC_API_KEY env var)
-2. RSS feeds             (CoinDesk, Cointelegraph, Decrypt — no key needed)
-
-Design decisions
-----------------
-- Every source runs in its own async task so one slow source
-  does not block the others.
-- Deduplication is delegated to SentimentStore (title_hash UNIQUE).
-- Rate-limiting is per-source via per-source sleep intervals.
-- If a source fails, it logs the error and retries after backoff;
-  it never crashes the whole collector.
-"""
+# Collects crypto news from CryptoPanic and RSS feeds
 
 import asyncio
 import os
@@ -39,13 +23,11 @@ _KEYWORDS = ["SOL", "Solana", "BTC", "Bitcoin", "crypto", "ETH", "Ethereum"]
 
 
 def _is_relevant(title: str) -> bool:
-    """Rough relevance filter to avoid storing every unrelated article."""
     title_lower = title.lower()
     return any(kw.lower() in title_lower for kw in _KEYWORDS)
 
 
 def _parse_rss_date(date_str: str) -> datetime:
-    """Parse RFC-2822 dates from RSS feeds into UTC datetime."""
     import email.utils
     try:
         ts = email.utils.parsedate_to_datetime(date_str)
@@ -55,30 +37,16 @@ def _parse_rss_date(date_str: str) -> datetime:
 
 
 class NewsCollector:
-    """
-    Async news collector. Call `run()` to start continuous polling,
-    or `collect_once()` for a single fetch cycle (useful in tests).
-    """
-
     def __init__(self, store: Optional[SentimentStore] = None):
         self.store = store or SentimentStore()
         self.running = False
-        # Vault-first via config; falls back to env if config not initialised.
         try:
             import config as _cfg
             self._cryptopanic_key = _cfg.CRYPTOPANIC_API_KEY or os.getenv("CRYPTOPANIC_API_KEY", "")
         except Exception:
             self._cryptopanic_key = os.getenv("CRYPTOPANIC_API_KEY", "")
 
-    # ------------------------------------------------------------------
-    # CryptoPanic
-    # ------------------------------------------------------------------
-
     async def _fetch_cryptopanic(self, session: aiohttp.ClientSession) -> int:
-        """
-        Fetches the latest page of CryptoPanic posts.
-        Returns the number of new (non-duplicate) articles inserted.
-        """
         if not self._cryptopanic_key:
             return 0
 
@@ -110,7 +78,6 @@ class NewsCollector:
             source = item.get("source", {}).get("domain", "cryptopanic.com")
             url    = item.get("url", "")
 
-            # CryptoPanic uses ISO-8601
             try:
                 pub = datetime.fromisoformat(
                     item["created_at"].replace("Z", "+00:00")
@@ -124,12 +91,7 @@ class NewsCollector:
 
         return inserted
 
-    # ------------------------------------------------------------------
-    # RSS feeds
-    # ------------------------------------------------------------------
-
     async def _fetch_rss(self, session: aiohttp.ClientSession, feed_url: str) -> int:
-        """Fetches and parses a single RSS feed. Returns new articles inserted."""
         try:
             async with session.get(
                 feed_url, timeout=aiohttp.ClientTimeout(total=20)
@@ -147,18 +109,16 @@ class NewsCollector:
             logger.error(f"RSS parse error ({feed_url}): {e}")
             return 0
 
-        # Extract domain for source weight lookup
         from urllib.parse import urlparse
         source = urlparse(feed_url).netloc.replace("www.", "")
 
         inserted = 0
         ns = {"atom": "http://www.w3.org/2005/Atom"}
 
-        # Handle both RSS 2.0 and Atom formats
+        # supports both RSS 2.0 and Atom
         items = root.findall(".//item") or root.findall(".//atom:entry", ns)
 
         for item in items:
-            # Title
             title_el = item.find("title") or item.find("atom:title", ns)
             if title_el is None or not title_el.text:
                 continue
@@ -167,7 +127,6 @@ class NewsCollector:
             if not _is_relevant(title):
                 continue
 
-            # Date
             date_el = (
                 item.find("pubDate")
                 or item.find("dc:date", {"dc": "http://purl.org/dc/elements/1.1/"})
@@ -179,7 +138,6 @@ class NewsCollector:
             else:
                 pub = datetime.now(timezone.utc)
 
-            # URL
             link_el = item.find("link") or item.find("atom:link", ns)
             url = ""
             if link_el is not None:
@@ -191,19 +149,10 @@ class NewsCollector:
 
         return inserted
 
-    # ------------------------------------------------------------------
-    # Single collection cycle
-    # ------------------------------------------------------------------
-
     async def collect_once(self) -> dict[str, int]:
-        """
-        Performs one round of fetching from all sources.
-        Returns a dict mapping source name → new articles inserted.
-        """
         results: dict[str, int] = {}
 
         async with aiohttp.ClientSession() as session:
-            # CryptoPanic (only if key is present)
             if self._cryptopanic_key:
                 count = await self._fetch_cryptopanic(session)
                 results["cryptopanic"] = count
@@ -211,7 +160,6 @@ class NewsCollector:
                     logger.info(f"[CryptoPanic] {count} new articles")
                 await asyncio.sleep(CRYPTOPANIC_RATE_LIMIT_DELAY)
 
-            # RSS feeds — run concurrently
             tasks = {
                 feed: asyncio.create_task(self._fetch_rss(session, feed))
                 for feed in RSS_FEEDS
@@ -234,12 +182,7 @@ class NewsCollector:
             )
         return results
 
-    # ------------------------------------------------------------------
-    # Continuous loop
-    # ------------------------------------------------------------------
-
     async def run(self) -> None:
-        """Continuously polls all sources. Designed to run as an asyncio task."""
         self.running = True
         logger.info(
             f"NewsCollector started. "

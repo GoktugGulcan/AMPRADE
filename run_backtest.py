@@ -1,20 +1,5 @@
-"""
-AMPRADE — ML-Gated Exhaustion Backtest
-
-HOW TO RUN:
-    python run_backtest.py [--candles N]
-
-What it does:
-  1. Loads SOL/USDT 15m + BTC/USDT 15m price history
-  2. Computes technical features + BTC macro context
-  3. Runs Exhaustion-only baseline (full history)
-  4. Trains MLGate on first 60% / tests on last 40% (walk-forward)
-  5. Compares baseline vs ML-gated on the SAME test window
-
-Note: This backtests the rule-based ExhaustionStrategy + MLGate path only.
-The LSTM (lstm_news_model) signal path is backtested separately —
-see backtest_lstm.py (TODO).
-"""
+# Compares the base strategy with the ML-gated version
+# Run: python run_backtest.py [--candles N]
 
 import sys
 import argparse
@@ -153,12 +138,10 @@ def main() -> None:
 
     strategy = ExhaustionStrategy()
 
-    # ----- Run 1: Exhaustion-only baseline (full history) -----
     logger.info("Running Exhaustion-only baseline on full dataset...")
     _run_one(featured, strategy, ml_gate=None,
              label="EXHAUSTION-ONLY (Baseline, Full History)")
 
-    # ----- Run 2: Walk-forward MLGate -----
     if not ML_GATE_ENABLED:
         logger.info("ML_GATE_ENABLED=False — skipping ML Gate run.")
         return

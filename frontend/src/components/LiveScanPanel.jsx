@@ -1,14 +1,5 @@
 import React from 'react';
 
-/**
- * LiveScanPanel — shows the agent's coarse system state, warmup progress,
- * data-readiness bars (LSTM/news), per-asset diagnostics, and signal cadence.
- *
- * The user's #1 concern when nothing is happening is "is it actually doing
- * anything?". This panel makes the answer visible without claiming the bot
- * is broken: by design, the strategy fires roughly once every 5 days on
- * SOL/USDT, and the news/LSTM pipeline needs weeks of data to mature.
- */
 export default function LiveScanPanel({ state }) {
   const flags     = state?.flags || {};
   const lastScan  = flags.last_scan;
@@ -69,7 +60,6 @@ export default function LiveScanPanel({ state }) {
 
   return (
     <div>
-      {/* Top: coarse system state pill */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
         <span style={{
           padding: '2px 10px', borderRadius: 12,
@@ -85,7 +75,6 @@ export default function LiveScanPanel({ state }) {
         </span>
       </div>
 
-      {/* Per-asset warmup progress bars */}
       {Object.keys(warmup).length > 0 && (
         <div style={{ marginBottom: 12 }}>
           <div style={{ fontSize: 11, color: 'var(--fg-dim)', marginBottom: 4 }}>
@@ -105,7 +94,6 @@ export default function LiveScanPanel({ state }) {
         </div>
       )}
 
-      {/* News-data progress (LSTM) */}
       <div style={{ marginBottom: 12 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: 'var(--fg-dim)', marginBottom: 4 }}>
           <span>News data ({lstmReady?.status || 'IDLE'})</span>
@@ -118,7 +106,6 @@ export default function LiveScanPanel({ state }) {
         </div>
       </div>
 
-      {/* Diagnostics table */}
       {diagnostics.length === 0 ? (
         <div style={{ color: 'var(--fg-dim)', fontSize: 12 }}>
           No live diagnostics yet. The strategy needs 300 bars (~75 hours) of
@@ -153,7 +140,6 @@ export default function LiveScanPanel({ state }) {
         </table>
       )}
 
-      {/* Signal frequency stats */}
       <div style={{ marginTop: 12, padding: '8px 10px', background: 'var(--panel-2)',
                     borderRadius: 4, fontSize: 11, color: 'var(--fg-dim)' }}>
         <div>

@@ -1,13 +1,12 @@
-# --- Secrets & local config ---------------------------------
+# secrets & local config
 .env
 .env.*
 !.env.example
-# Encrypted credentials vault AND the key that opens it
 data/.vault_key
 data/secrets.enc
 .claude/
 
-# --- Python -------------------------------------------------
+# python
 .venv/
 venv/
 __pycache__/
@@ -20,19 +19,19 @@ __pycache__/
 .coverage
 htmlcov/
 
-# --- Node / frontend ----------------------------------------
+# node / frontend
 node_modules/
 frontend/dist/
 frontend/.vite/
 
-# --- Generated runtime artefacts ----------------------------
+# generated runtime artefacts
 data_cache/
 saved_models/
 news_store.db
 news_store.db-journal
 *.parquet
 
-# --- Logs & debug dumps -------------------------------------
+# logs & debug dumps
 *.log
 logs/
 _crash.log
@@ -69,6 +68,6 @@ trades.log
 risk.log
 shocks.log
 
-# --- OS -----------------------------------------------------
+# os
 .DS_Store
 Thumbs.db

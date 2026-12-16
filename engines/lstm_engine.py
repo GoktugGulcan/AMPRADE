@@ -1,23 +1,4 @@
-"""
-LSTMEngine — Layer 3 replacement / augmentation that generates trading
-signals from the NewsAugmentedLSTM model.
-
-Signal flow (every 15 minutes)
--------------------------------
-1. Fetch last LSTM_LOOKBACK + buffer candles from MarketEngine
-2. Apply FeatureEngineer → technical features
-3. Fetch latest sentiment features from SentimentStore
-4. Build CombinedFeatureMatrix (60, 12)
-5. NewsAugmentedLSTM.predict() → [P_flat, P_long, P_short]
-6. If max(P_long, P_short) >= LSTM_CONFIDENCE_THRESHOLD → emit signal
-7. StateController P1→P3 priority checks
-8. PortfolioEngine sizing → ExecutionEngine
-
-Consensus boost
----------------
-If the LSTM signal and the ExhaustionStrategy agree on direction,
-position size is multiplied by CONSENSUS_BOOST (1.3×).
-"""
+# Generates signals from the LSTM model every 15 minutes
 
 import asyncio
 import numpy as np
@@ -38,20 +19,11 @@ from utils.logger import get_logger
 
 logger = get_logger("lstm_engine")
 
-CONSENSUS_BOOST = 1.3   # size multiplier when LSTM + exhaustion agree
-_SIGNAL_INTERVAL = 15 * 60  # seconds — matches candle TF
+CONSENSUS_BOOST = 1.3  # bigger size when both signals agree
+_SIGNAL_INTERVAL = 15 * 60
 
 
 class LSTMEngine:
-    """
-    Async engine that wraps the NewsAugmentedLSTM for live signal generation.
-    Instantiated by AmpradeAgent and given references to:
-      - market_engine      : for OHLCV buffer
-      - portfolio_engine   : for position sizing
-      - execution_queue    : for order dispatch
-      - risk_engine        : for equity / probation state
-    """
-
     def __init__(
         self,
         market_engine,
@@ -86,16 +58,8 @@ class LSTMEngine:
                 "LSTMEngine will remain idle until model is available."
             )
 
-    # ------------------------------------------------------------------
-    # Signal generation
-    # ------------------------------------------------------------------
-
     async def _build_combined_df(self) -> pd.DataFrame | None:
-        """
-        Fetches market buffer, applies features, appends sentiment.
-        Returns combined DataFrame or None if insufficient data.
-        """
-        # Need more rows than LSTM_LOOKBACK to survive feature engineering NaN drops
+        # extra rows because the features drop some NaNs
         df_raw = self.market_engine.get_ohlcv_dataframe(PRIMARY_ASSET, TF_SIGNAL)
 
         if len(df_raw) < MIN_CANDLES_REQUIRED:
@@ -120,17 +84,14 @@ class LSTMEngine:
 
         logger.info(f"[LSTM] DataFrame ready: {len(df_feat)} rows. Running inference...")
 
-        # Sentiment features for the last LSTM_LOOKBACK rows
         as_of = datetime.now(timezone.utc)
         sent  = self._sent_builder.get_latest(as_of=as_of)
         sent  = SentimentFeatureBuilder.clip_features(sent)
 
-        # Broadcast latest sentiment to all rows in the window
-        # (real-time: we only have one current value, not history per row)
+        # live mode only has the current value
         for col in SENTIMENT_FEATURE_COLS:
             df_feat[col] = sent[col]
 
-        # Verify all required columns are present
         required = PRICE_FEATURE_COLS + SENTIMENT_FEATURE_COLS
         missing  = [c for c in required if c not in df_feat.columns]
         if missing:
@@ -140,15 +101,10 @@ class LSTMEngine:
         return df_feat
 
     async def _generate_signal(self) -> dict | None:
-        """
-        Returns a signal dict with keys: action, confidence, tp, sl, ml_prob
-        or None if no actionable signal.
-        """
         df = await self._build_combined_df()
         if df is None:
             return None
 
-        # LSTM prediction
         probs      = self._model.predict(df)
         p_flat, p_long, p_short = probs
 
@@ -162,7 +118,6 @@ class LSTMEngine:
             )
             return None
 
-        # ATR-based TP/SL from last bar
         last_bar    = df.iloc[-1]
         price       = float(last_bar["close"])
         atr         = float(last_bar.get("atr", price * 0.02))
@@ -176,7 +131,6 @@ class LSTMEngine:
             tp = price - tp_dist
             sl = price + sl_dist
 
-        # Consensus boost: check ExhaustionStrategy on same data
         size_mult = 1.0
         try:
             exhaustion_sig = self._exhaustion.generate_signal(df)
@@ -206,19 +160,9 @@ class LSTMEngine:
             "atr":        atr,
         }
 
-    # ------------------------------------------------------------------
-    # Main loop
-    # ------------------------------------------------------------------
-
     async def run(self) -> None:
-        """
-        Runs every SIGNAL_INTERVAL seconds (15 min by default).
-        Exits gracefully when self.running = False.
-        """
         self.running = True
 
-        # Publish initial readiness state so the UI can show progress
-        # immediately, even when the engine is disabled.
         await self._publish_readiness()
 
         if not LSTM_ENABLED:
@@ -227,7 +171,6 @@ class LSTMEngine:
                 "Falling back to rule-based ExhaustionStrategy. "
                 f"Re-enable after collecting >= {LSTM_MIN_ARTICLES} articles."
             )
-            # Keep updating readiness so the UI progress bar stays live.
             while self.running:
                 await asyncio.sleep(_SIGNAL_INTERVAL)
                 await self._publish_readiness()
@@ -239,9 +182,7 @@ class LSTMEngine:
             await asyncio.sleep(_SIGNAL_INTERVAL)
             await self._publish_readiness()
 
-            # Hard data-quantity gate: do not run inference if the news
-            # store is below the minimum article threshold. This prevents
-            # the LSTM from emitting low-confidence noise as real signals.
+            # not enough news yet, don't trade on noise
             try:
                 article_count = self._sent_store.article_count()
             except Exception:
@@ -254,13 +195,12 @@ class LSTMEngine:
                 continue
 
             if not self._model_loaded:
-                # Try loading again in case training just finished
+                # training may have finished since the last check
                 self._try_load_model()
                 if not self._model_loaded:
                     continue
 
             try:
-                # P1→P3 state check
                 state_check = await state_controller.check_execution_allowed()
                 if not state_check["allowed"]:
                     logger.info(
@@ -272,13 +212,11 @@ class LSTMEngine:
                 if signal is None:
                     continue
 
-                # Portfolio entry approval
                 entry_ok = await self.portfolio_engine.approve_entry(PRIMARY_ASSET)
                 if not entry_ok:
                     logger.info("[LSTM] Entry denied by portfolio limits.")
                     continue
 
-                # Sizing
                 ml_eval = {
                     "size_multiplier": signal["size_mult"],
                     "confidence":      signal["confidence"],
@@ -294,7 +232,6 @@ class LSTMEngine:
                     logger.warning("[LSTM] Calculated size is zero. Skipping.")
                     continue
 
-                # Enqueue order
                 action_str = "BUY" if signal["action"] == "long" else "SELL"
                 order = {
                     "asset":    PRIMARY_ASSET,
@@ -322,12 +259,7 @@ class LSTMEngine:
     def stop(self) -> None:
         self.running = False
 
-    # ------------------------------------------------------------------
-    # Readiness publishing — drives the UI progress bar
-    # ------------------------------------------------------------------
-
     async def _publish_readiness(self) -> None:
-        """Publish news/LSTM readiness so the UI can show 'collecting X/2000'."""
         try:
             article_count = self._sent_store.article_count()
         except Exception:

@@ -1,20 +1,5 @@
-"""
-AMPRADE — Multi-asset validation backtest
-
-Runs the tuned ExhaustionStrategy (no MLGate) on every asset specified
-on the command line (or a default basket) and prints a single comparison
-table.
-
-This is the cross-asset generalization check for Faz 2 multi-asset:
-if the edge truly comes from microstructure (Z-score panic + RSI extremes)
-and not from SOL-specific noise, the same params should produce a positive
-expectancy on BTC, ETH, BNB, etc.
-
-Usage:
-    python backtest_multi_asset.py
-    python backtest_multi_asset.py --assets SOL/USDT BTC/USDT ETH/USDT
-    python backtest_multi_asset.py --candles 17500 --assets SOL/USDT BTC/USDT
-"""
+# Runs the strategy on several assets and compares the results
+# Run: python backtest_multi_asset.py --assets SOL/USDT BTC/USDT
 
 import argparse
 import sys
@@ -42,7 +27,6 @@ DEFAULT_ASSETS = ["SOL/USDT", "BTC/USDT", "ETH/USDT", "BNB/USDT"]
 
 def _bt_one(asset: str, candles: int, btc_df: Optional[pd.DataFrame],
             loader: PriceLoader, engineer: FeatureEngineer) -> dict:
-    """Run one full backtest for one asset and return its metrics dict."""
     df = loader.fetch_historical_data(symbol=asset, limit=candles, use_cache=True)
     if len(df) < 1000:
         logger.error(f"{asset}: only {len(df)} candles available — skipping.")
@@ -50,7 +34,6 @@ def _bt_one(asset: str, candles: int, btc_df: Optional[pd.DataFrame],
 
     featured = engineer.apply_features(df)
 
-    # If we're not backtesting the macro anchor itself, attach BTC context.
     if asset != MACRO_ANCHOR and btc_df is not None:
         btc_context = MLGate.compute_btc_context(btc_df, featured.index)
         featured = featured.join(btc_context)
@@ -61,8 +44,7 @@ def _bt_one(asset: str, candles: int, btc_df: Optional[pd.DataFrame],
         fee_exit=FEE_EXIT,
         slippage=SLIPPAGE,
     )
-    # Use per-asset validated params when available; otherwise fall back to
-    # SOL defaults (will likely hit kill-switch — that's the intended signal).
+    # fall back to SOL params if the asset isn't validated
     strategy = ExhaustionStrategy(asset=asset) if asset in PER_ASSET_PARAMS else ExhaustionStrategy()
     engine = BacktestEngine(portfolio, strategy, ml_gate=None)
     engine.run(featured)
@@ -139,7 +121,6 @@ def main() -> None:
     loader = PriceLoader()
     engineer = FeatureEngineer()
 
-    # Pre-load BTC for macro context (used for non-BTC assets)
     btc_df = None
     try:
         btc_df = loader.fetch_historical_data(
@@ -159,7 +140,6 @@ def main() -> None:
 
     _print_table(rows)
 
-    # Persist results
     df = pd.DataFrame([r for r in rows if r])
     if not df.empty:
         out = "multi_asset_results.csv"

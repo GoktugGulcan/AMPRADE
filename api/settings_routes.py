@@ -1,17 +1,4 @@
-"""
-Settings + secrets endpoints for the dashboard.
-
-Exposes:
-    GET  /settings              - redacted view (which keys are set)
-    POST /settings/secrets      - upsert secrets into the encrypted vault
-    DELETE /settings/secrets/{key}
-    POST /settings/test/{service}   - live connection test
-    GET  /settings/risk         - paper/live, risk_pct, kill-switch
-    POST /settings/risk         - mutate runtime risk settings (paper only)
-
-The frontend NEVER sees raw secret values back from the server. After save,
-we only echo `{key: bool}` showing which fields are now populated.
-"""
+# Settings endpoints, raw secret values are never returned
 from __future__ import annotations
 
 import asyncio
@@ -34,14 +21,8 @@ logger = get_logger("api.settings")
 router = APIRouter(prefix="/settings", tags=["settings"])
 
 
-# --------------------------------------------------------------------------- #
-# Schemas
-# --------------------------------------------------------------------------- #
-
-
+# empty string = leave unchanged
 class SecretsPatch(BaseModel):
-    """All fields optional. Empty strings = leave unchanged (not clear)."""
-
     binance_api_key: str | None = None
     binance_api_secret: str | None = None
     cryptopanic_api_key: str | None = None
@@ -70,18 +51,12 @@ class OnboardingComplete(BaseModel):
     accepted_risk: bool
 
 
-# --------------------------------------------------------------------------- #
-# Helpers
-# --------------------------------------------------------------------------- #
-
-
 def _vault() -> SettingsVault:
     return get_default_vault()
 
 
+# reload config so new keys work without a restart
 def _refresh_runtime_secrets() -> None:
-    """After a vault write, hot-reload the relevant config attrs so the next
-    request/scan loop iteration sees the new values without a process restart."""
     v = _vault()
     config.BINANCE_API_KEY = v.get("binance_api_key") or ""
     config.BINANCE_API_SECRET = v.get("binance_api_secret") or ""
@@ -89,11 +64,6 @@ def _refresh_runtime_secrets() -> None:
     config.CRYPTOPANIC_API_KEY = v.get("cryptopanic_api_key") or ""
     config.TELEGRAM_BOT_TOKEN = v.get("telegram_bot_token") or ""
     config.TELEGRAM_CHAT_ID = v.get("telegram_chat_id") or ""
-
-
-# --------------------------------------------------------------------------- #
-# Read
-# --------------------------------------------------------------------------- #
 
 
 @router.get("", response_model=SettingsView)
@@ -122,11 +92,6 @@ async def complete_onboarding(payload: OnboardingComplete) -> dict:
     return {"ok": True}
 
 
-# --------------------------------------------------------------------------- #
-# Mutate — secrets
-# --------------------------------------------------------------------------- #
-
-
 @router.post("/secrets")
 async def upsert_secrets(patch: SecretsPatch) -> dict:
     items: dict[str, str | None] = {
@@ -149,11 +114,6 @@ async def delete_secret(key: str) -> dict:
     if existed:
         _refresh_runtime_secrets()
     return {"ok": True, "removed": existed, "secrets_set": _vault().status(SECRET_KEYS)}
-
-
-# --------------------------------------------------------------------------- #
-# Mutate — risk
-# --------------------------------------------------------------------------- #
 
 
 @router.post("/risk")
@@ -186,11 +146,6 @@ async def patch_risk(patch: RiskPatch) -> dict:
     if changed:
         logger.info("Risk settings updated: %s", changed)
     return {"ok": True, "changed": changed}
-
-
-# --------------------------------------------------------------------------- #
-# Connection tests
-# --------------------------------------------------------------------------- #
 
 
 async def _test_binance() -> dict:

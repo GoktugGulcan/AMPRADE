@@ -1,4 +1,3 @@
-"""Unit tests for PortfolioEngine capital-efficient sizing."""
 import pytest
 import asyncio
 from datetime import datetime
@@ -18,10 +17,9 @@ def _make_engine(equity: float = 1000.0, probation: bool = False) -> PortfolioEn
 
 
 class _FakeWeekday:
-    """datetime stub that always reports a Wednesday so weekend penalty is off."""
     @classmethod
     def now(cls):
-        return datetime(2026, 4, 22)  # Wednesday
+        return datetime(2026, 4, 22)  # wednesday
 
 
 @pytest.fixture
@@ -36,8 +34,7 @@ class TestPortfolioEngine:
         ml_eval = {"size_multiplier": 1.0, "confidence": 0.6}
         market  = {"close": 100.0, "atr": 2.0}
         size = asyncio.run(pe.calculate_capital_efficient_size(ml_eval, market))
-        # base = 1000 * 0.01 = 10; notional = 10 * 100 = 1000; size = 1000/100 = 10
-        # vol_leverage = min(3, 0.10/0.02) = 3; max_notional = 3000 > 1000 → OK
+        # risk 10, notional 1000, size 10
         assert size == pytest.approx(10.0, rel=0.01)
 
     def test_probation_halves_size(self, force_weekday):
@@ -58,7 +55,7 @@ class TestPortfolioEngine:
         class _FakeWeekend:
             @classmethod
             def now(cls):
-                return datetime(2026, 4, 25)  # Saturday
+                return datetime(2026, 4, 25)  # saturday
         monkeypatch.setattr("engines.portfolio_engine.datetime", _FakeWeekend)
         pe = _make_engine(equity=1000.0)
         ml_eval = {"size_multiplier": 1.0}
@@ -69,8 +66,6 @@ class TestPortfolioEngine:
     def test_high_volatility_caps_size_via_leverage(self):
         pe = _make_engine(equity=1000.0)
         ml_eval = {"size_multiplier": 1.0}
-        # atr_pct = 5/100 = 0.05 → vol_leverage = min(3, 0.10/0.05) = 2
-        # max_notional = 1000*2 = 2000; base_notional = 10*100 = 1000 → no cap
         market  = {"close": 100.0, "atr": 5.0}
         size = asyncio.run(pe.calculate_capital_efficient_size(ml_eval, market))
         assert size > 0
@@ -79,7 +74,6 @@ class TestPortfolioEngine:
         from config import MAX_CONCURRENT_POSITIONS
         pe = _make_engine()
         mock_exec = MagicMock()
-        # Saturate to global cap with distinct assets
         mock_exec.get_open_positions.return_value = {
             f"FOO{i}/USDT": {"action": "BUY"} for i in range(MAX_CONCURRENT_POSITIONS)
         }

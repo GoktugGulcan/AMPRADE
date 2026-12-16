@@ -1,13 +1,5 @@
 #!/usr/bin/env bash
-# ============================================================================
-#  AMPRADE one-click launcher (macOS / Linux)
-#
-#  - Verifies python3 + node are installed
-#  - Creates a venv and installs requirements (idempotent)
-#  - Installs frontend deps (idempotent)
-#  - Starts backend + frontend, prints PIDs, traps SIGINT to clean up
-#  - Opens the dashboard in the default browser
-# ============================================================================
+# Starts the backend and frontend (macOS / Linux)
 set -euo pipefail
 cd "$(dirname "$0")"
 mkdir -p logs
@@ -68,7 +60,6 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-# Wait for backend
 log "Waiting for backend to come up..."
 for _ in $(seq 1 30); do
   if curl -fs http://localhost:8000/health >/dev/null 2>&1; then

@@ -2,7 +2,6 @@ import pandas as pd
 import numpy as np
 
 def calculate_rsi(series: pd.Series, period: int = 14) -> pd.Series:
-    """Calculate Relative Strength Index (RSI)."""
     delta = series.diff()
     gain = delta.clip(lower=0)
     loss = -delta.clip(upper=0)
@@ -15,7 +14,6 @@ def calculate_rsi(series: pd.Series, period: int = 14) -> pd.Series:
     return rsi.fillna(50.0)
 
 def calculate_atr(df: pd.DataFrame, period: int = 14) -> pd.Series:
-    """Calculate Average True Range (ATR)."""
     high = df['high']
     low = df['low']
     close = df['close']

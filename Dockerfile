@@ -1,4 +1,3 @@
-# ---- backend stage --------------------------------------------------
 FROM python:3.11-slim AS backend
 
 ENV PYTHONDONTWRITEBYTECODE=1 \

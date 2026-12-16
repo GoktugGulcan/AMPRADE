@@ -1,7 +1,3 @@
-"""
-Integration test: end-to-end pipeline from sentiment store → features → LSTM prediction.
-Verifies that the full chain works without crashes and produces valid outputs.
-"""
 import pytest
 import numpy as np
 import pandas as pd
@@ -83,7 +79,6 @@ class TestNewsToLSTPipeline:
         assert abs(sum(probs) - 1.0) < 1e-5
 
     def test_pipeline_works_with_zero_news(self, tmp_path, monkeypatch):
-        """Pipeline must work even when sentiment store is completely empty."""
         monkeypatch.setattr("models.lstm_news_model.MODEL_DIR", str(tmp_path))
 
         empty_store = SentimentStore(db_path=str(tmp_path / "empty.db"))

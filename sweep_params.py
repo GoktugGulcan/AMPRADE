@@ -1,16 +1,5 @@
-"""
-sweep_params.py — Grid search over ExhaustionStrategy parameters.
-
-HOW TO RUN:
-    python sweep_params.py [--candles N]
-
-Sweeps Z, RSI, lookback, and TP:SL ratio. For each combo runs a full
-backtest on the held-out 40% test window (matching run_backtest.py walk-forward).
-Prints top 10 by Sharpe and top 10 by Total Return.
-
-Features (SOL technical + BTC macro context) are computed once and reused
-across all combinations to keep runtime bearable.
-"""
+# Grid search over the strategy params
+# Run: python sweep_params.py [--candles N]
 
 import argparse
 import itertools
@@ -127,7 +116,7 @@ def main() -> None:
                         f"({elapsed:.0f}s elapsed, ~{remaining:.0f}s remaining)")
 
     df = pd.DataFrame(results)
-    df = df[df["trades"] >= 10]  # filter combos with too few trades
+    df = df[df["trades"] >= 10]  # too few trades to trust
 
     if df.empty:
         print("\nNo combinations produced 10+ trades. Try wider grid.")

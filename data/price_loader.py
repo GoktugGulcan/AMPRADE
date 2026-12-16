@@ -19,9 +19,6 @@ class PriceLoader:
 
     def fetch_historical_data(self, symbol: str = SYMBOL, timeframe: str = TIMEFRAME, 
                                limit: int = 1500, since: Optional[int] = None, use_cache: bool = True) -> pd.DataFrame:
-        """
-        Fetches historical OHLCV data with local disk caching.
-        """
         from config import DATA_DIR
         import os
         cache_file = os.path.join(DATA_DIR, f"{symbol.replace('/', '_')}_{timeframe}_{limit}.parquet")
@@ -67,10 +64,9 @@ class PriceLoader:
         return df
 
     def fetch_latest_candle(self, symbol: str = SYMBOL, timeframe: str = TIMEFRAME) -> pd.Series:
-        """Fetches the most recently closed candle."""
         df = self.fetch_historical_data(symbol, timeframe, limit=2)
         if len(df) >= 2:
-            return df.iloc[-2]  # The previous fully closed candle
+            return df.iloc[-2]  # last closed candle
         elif len(df) == 1:
             return df.iloc[-1]
         else:

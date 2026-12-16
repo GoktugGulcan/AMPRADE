@@ -10,31 +10,16 @@ logger = get_logger("executor")
 
 
 class ExecutionEngine:
-    """
-    Layer 4: Real Execution Engine.
-    Simulates actual exchange mechanics:
-    - Partial fills
-    - Slippage modeling
-    - Taker vs Maker fees
-    - WebSocket disconnection & retry handling
-    - PNL reporting to RiskEngine on position close
-    """
-
     def __init__(self, execution_queue: asyncio.Queue, risk_engine, ml_engine=None):
         self.execution_queue = execution_queue
         self.risk_engine = risk_engine
-        self.ml_engine = ml_engine  # optional: for trade recording
+        self.ml_engine = ml_engine
         self.running = False
 
         self.ws_connected = True
         self.exchange_latency_ms = 50
 
-        # Open position tracking: asset -> position dict
         self._open_positions: dict[str, dict] = {}
-
-    # ------------------------------------------------------------------
-    # Position access (used by PortfolioEngine)
-    # ------------------------------------------------------------------
 
     def get_open_positions(self) -> dict[str, dict]:
         return self._open_positions.copy()
@@ -42,12 +27,7 @@ class ExecutionEngine:
     def position_count(self) -> int:
         return len(self._open_positions)
 
-    # ------------------------------------------------------------------
-    # Internal helpers
-    # ------------------------------------------------------------------
-
     def _apply_fill(self, price: float, size: float, action: str, is_maker: bool) -> tuple[float, float]:
-        """Returns (fill_price, fill_size) with slippage and optional partial fill."""
         fill_price = price
         fill_size = size
         fee_rate = FEE_MAKER if is_maker else FEE_TAKER
@@ -80,12 +60,7 @@ class ExecutionEngine:
         exit_fee  = exit_price * fill_size * FEE_TAKER
         return raw_pnl - entry_fee - exit_fee
 
-    # ------------------------------------------------------------------
-    # WS simulation
-    # ------------------------------------------------------------------
-
     async def _simulate_exchange_connection(self):
-        """Randomly simulates WS disconnects and failovers."""
         while self.running:
             await asyncio.sleep(np.random.randint(600, 3600))
             logger.warning("[EXCHANGE] WebSocket Disconnected! Attempting failover...")
@@ -94,18 +69,13 @@ class ExecutionEngine:
             self.ws_connected = True
             logger.info("[EXCHANGE] Failover successful. Connection restored.")
 
-    # ------------------------------------------------------------------
-    # Main execution loop
-    # ------------------------------------------------------------------
-
     async def _execution_loop(self):
-        """Processes execution requests from the async queue."""
         while self.running:
             try:
                 order = await self.execution_queue.get()
 
                 asset    = order.get("asset")
-                action   = order.get("action")   # BUY or SELL
+                action   = order.get("action")
                 size     = order.get("size", 0.0)
                 price    = order.get("price", 0.0)
                 is_maker = order.get("is_maker", False)
@@ -117,7 +87,6 @@ class ExecutionEngine:
                     f"@ {price:.2f} (Maker={is_maker})"
                 )
 
-                # Wait for reconnect
                 retry_count = 0
                 while not self.ws_connected:
                     retry_count += 1
@@ -131,7 +100,6 @@ class ExecutionEngine:
                 if not self.ws_connected:
                     continue
 
-                # Network latency
                 await asyncio.sleep(self.exchange_latency_ms / 1000.0)
 
                 fill_price, fill_size = self._apply_fill(price, size, action, is_maker)
@@ -144,17 +112,14 @@ class ExecutionEngine:
                 )
 
                 if close_position and asset in self._open_positions:
-                    # --- Close existing position, compute PNL ---
                     position = self._open_positions.pop(asset)
                     pnl = self._compute_pnl(position, fill_price)
 
                     logger.info(f"[POSITION CLOSED] {asset} PNL=${pnl:.4f}")
 
-                    # Report to risk engine (P1 kill-switch relies on this)
+                    # the kill switch depends on this
                     self.risk_engine.update_pnl(pnl)
 
-                    # Report to ML engine health tracker — pass enriched
-                    # fields so /trades.csv export and equity-curve work.
                     if self.ml_engine is not None:
                         self.ml_engine.record_trade(
                             pnl=pnl,
@@ -176,7 +141,6 @@ class ExecutionEngine:
                     )
 
                 elif not close_position:
-                    # --- Open new position tracking ---
                     self._open_positions[asset] = {
                         "action":      action,
                         "entry_price": fill_price,

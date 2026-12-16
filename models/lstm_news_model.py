@@ -1,38 +1,5 @@
-"""
-NewsAugmentedLSTM — Bidirectional LSTM with self-attention for combined
-price + sentiment feature sequences.
-
-Architecture
-------------
-Input  : (batch, lookback=60, input_size=12)
-         [price × 8] + [sentiment × 4] per timestep
-
-Layer 1: BiLSTM(hidden=128, layers=2, dropout=0.3)
-         → (batch, lookback, 256)  [128 × 2 directions]
-
-Layer 2: Self-attention over the sequence
-         → (batch, 256) weighted context vector
-
-Layer 3: Classifier head
-         Linear(256→64) → ReLU → Dropout(0.2) → Linear(64→3)
-
-Output : (batch, 3)  softmax probabilities [P_flat, P_long, P_short]
-
-Label convention (Triple Barrier)
-----------------------------------
-  0 = Flat    (neither TP nor SL hit within max_holding candles)
-  1 = Long TP (price reached +2×ATR before -1×ATR)
-  2 = Short TP (price reached -2×ATR before +1×ATR)
-
-Scalers
--------
-- Price features:     RobustScaler (robust to ATR outliers during shocks)
-- Sentiment features: tanh normalisation via stored mean/std
-  (sentiment is bounded but can drift; tanh squashes extremes)
-
-Both scalers are fitted on training data only and saved alongside the
-model weights so inference uses the same statistics.
-"""
+# BiLSTM with attention, uses 8 price and 4 sentiment features
+# Output: 0 = flat, 1 = long, 2 = short
 
 import os
 from typing import Tuple, Optional
@@ -54,9 +21,6 @@ from utils.logger import get_logger
 
 logger = get_logger("lstm_news_model")
 
-# -----------------------------------------------------------------------
-# Price feature columns (subset of FeatureEngineer output chosen for LSTM)
-# -----------------------------------------------------------------------
 PRICE_FEATURE_COLS = [
     "close",
     "volume",
@@ -75,33 +39,19 @@ SENTIMENT_FEATURE_COLS = [
     "polarity_ratio",
 ]
 
-ALL_FEATURE_COLS = PRICE_FEATURE_COLS + SENTIMENT_FEATURE_COLS  # 12 total
+ALL_FEATURE_COLS = PRICE_FEATURE_COLS + SENTIMENT_FEATURE_COLS
 
-
-# -----------------------------------------------------------------------
-# Self-attention module
-# -----------------------------------------------------------------------
 
 class _SelfAttention(nn.Module):
-    """
-    Additive (Bahdanau-style) self-attention over a sequence.
-    Returns a single context vector by weighting each timestep.
-    """
-
     def __init__(self, hidden_dim: int):
         super().__init__()
         self.score = nn.Linear(hidden_dim, 1, bias=False)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        # x: (batch, seq_len, hidden_dim)
-        weights = torch.softmax(self.score(x), dim=1)   # (batch, seq_len, 1)
-        context = (weights * x).sum(dim=1)               # (batch, hidden_dim)
+        weights = torch.softmax(self.score(x), dim=1)
+        context = (weights * x).sum(dim=1)
         return context
 
-
-# -----------------------------------------------------------------------
-# Core PyTorch module
-# -----------------------------------------------------------------------
 
 class _NewsAugmentedLSTMModule(nn.Module):
 
@@ -123,7 +73,7 @@ class _NewsAugmentedLSTMModule(nn.Module):
             bidirectional=True,
         )
 
-        self.attention = _SelfAttention(hidden_size * 2)   # *2 for bidirectional
+        self.attention = _SelfAttention(hidden_size * 2)  # bidirectional
 
         self.classifier = nn.Sequential(
             nn.Linear(hidden_size * 2, 64),
@@ -134,44 +84,22 @@ class _NewsAugmentedLSTMModule(nn.Module):
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         # x: (batch, seq_len, input_size)
-        lstm_out, _ = self.lstm(x)           # (batch, seq_len, hidden*2)
-        context     = self.attention(lstm_out)  # (batch, hidden*2)
-        logits      = self.classifier(context)  # (batch, 3)
+        lstm_out, _ = self.lstm(x)
+        context     = self.attention(lstm_out)
+        logits      = self.classifier(context)
         return logits
 
 
-# -----------------------------------------------------------------------
-# High-level wrapper with train / predict / save / load
-# -----------------------------------------------------------------------
-
 class NewsAugmentedLSTMModel:
-    """
-    Wraps _NewsAugmentedLSTMModule with data preparation, training,
-    serialisation, and inference logic.
-
-    Expected input to train():
-      df — DataFrame with ALL_FEATURE_COLS present (price + sentiment).
-           Produced by CombinedFeatureMatrix in the training script.
-
-    Expected input to predict():
-      recent_df — last LSTM_LOOKBACK rows with ALL_FEATURE_COLS.
-      Returns [prob_flat, prob_long, prob_short].
-    """
-
     def __init__(self):
         self.lookback  = LSTM_LOOKBACK
         self.device    = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         self.model: Optional[_NewsAugmentedLSTMModule] = None
 
-        # Separate scalers for price and sentiment features
         self._price_scaler    = RobustScaler()
         self._sentiment_mean  = np.zeros(LSTM_SENTIMENT_FEATURES)
         self._sentiment_std   = np.ones(LSTM_SENTIMENT_FEATURES)
         self._scalers_fitted  = False
-
-    # ------------------------------------------------------------------
-    # Feature preparation
-    # ------------------------------------------------------------------
 
     def _validate_columns(self, df: pd.DataFrame) -> None:
         missing = [c for c in ALL_FEATURE_COLS if c not in df.columns]
@@ -182,11 +110,6 @@ class NewsAugmentedLSTMModel:
             )
 
     def _scale_features(self, df: pd.DataFrame, fit: bool = False) -> np.ndarray:
-        """
-        Returns scaled array of shape (N, 12).
-        Price features: RobustScaler.
-        Sentiment features: (x - mean) / std  clamped via tanh.
-        """
         price_arr = df[PRICE_FEATURE_COLS].values.astype(np.float32)
         sent_arr  = df[SENTIMENT_FEATURE_COLS].values.astype(np.float32)
 
@@ -204,20 +127,12 @@ class NewsAugmentedLSTMModel:
 
         return np.concatenate([price_scaled, sent_scaled], axis=1)
 
-    # ------------------------------------------------------------------
-    # Triple Barrier labelling
-    # ------------------------------------------------------------------
-
+    # label by what gets hit first: TP, SL or the time limit
     def _create_sequences(
         self,
         scaled: np.ndarray,
         df: pd.DataFrame,
     ) -> Tuple[np.ndarray, np.ndarray]:
-        """
-        Builds (X, y) arrays using Triple Barrier Method.
-        X shape: (N_signals, lookback, 12)
-        y shape: (N_signals,)  labels: 0=Flat, 1=Long, 2=Short
-        """
         closes = df["close"].values
         highs  = df["high"].values
         lows   = df["low"].values
@@ -272,10 +187,6 @@ class NewsAugmentedLSTMModel:
 
         return np.array(X, dtype=np.float32), np.array(y, dtype=np.int64)
 
-    # ------------------------------------------------------------------
-    # Training
-    # ------------------------------------------------------------------
-
     def train(
         self,
         df: pd.DataFrame,
@@ -285,11 +196,6 @@ class NewsAugmentedLSTMModel:
         val_df: Optional[pd.DataFrame] = None,
         patience: int = 10,
     ) -> dict:
-        """
-        Trains the model on df.
-        val_df: optional validation split for early stopping.
-        Returns training history dict.
-        """
         torch.manual_seed(MODEL_SEED)
         np.random.seed(MODEL_SEED)
 
@@ -297,7 +203,7 @@ class NewsAugmentedLSTMModel:
         if val_df is not None:
             self._validate_columns(val_df)
 
-        # Scale — fit on training data only
+        # fit on training data only
         scaled      = self._scale_features(df, fit=True)
         X_train, y_train = self._create_sequences(scaled, df)
 
@@ -309,13 +215,12 @@ class NewsAugmentedLSTMModel:
             f"Labels — Flat: {counts[0]}  Long: {counts[1]}  Short: {counts[2]}"
         )
 
-        # Class weights to handle imbalance
+        # classes are imbalanced
         total   = len(y_train)
         weights = torch.tensor(
             [total / (c + 1) for c in counts], dtype=torch.float32
         ).to(self.device)
 
-        # Validation set
         X_val, y_val = None, None
         if val_df is not None:
             val_scaled   = self._scale_features(val_df, fit=False)
@@ -363,7 +268,6 @@ class NewsAugmentedLSTMModel:
             avg_train = epoch_loss / len(loader)
             history["train_loss"].append(avg_train)
 
-            # Validation
             if X_val is not None and len(X_val) > 0:
                 self.model.eval()
                 with torch.no_grad():
@@ -397,7 +301,7 @@ class NewsAugmentedLSTMModel:
                 if (epoch + 1) % 10 == 0:
                     logger.info(f"Epoch {epoch+1}/{epochs} | train={avg_train:.4f}")
 
-        # Restore best weights
+        # go back to the best epoch
         if best_state is not None:
             self.model.load_state_dict(best_state)
 
@@ -405,15 +309,7 @@ class NewsAugmentedLSTMModel:
         logger.info("Training complete.")
         return history
 
-    # ------------------------------------------------------------------
-    # Inference
-    # ------------------------------------------------------------------
-
     def predict(self, recent_df: pd.DataFrame) -> list[float]:
-        """
-        Returns [prob_flat, prob_long, prob_short].
-        recent_df must have at least LSTM_LOOKBACK rows with ALL_FEATURE_COLS.
-        """
         if self.model is None:
             self.load()
 
@@ -427,17 +323,13 @@ class NewsAugmentedLSTMModel:
         self._validate_columns(recent_df)
 
         scaled  = self._scale_features(recent_df.tail(self.lookback), fit=False)
-        x       = torch.from_numpy(scaled).unsqueeze(0).to(self.device)  # (1, 60, 12)
+        x       = torch.from_numpy(scaled).unsqueeze(0).to(self.device)
 
         self.model.eval()
         with torch.no_grad():
             probs = torch.softmax(self.model(x), dim=-1).squeeze(0).cpu().numpy()
 
         return probs.tolist()
-
-    # ------------------------------------------------------------------
-    # Persistence
-    # ------------------------------------------------------------------
 
     def save(self, directory: str = None) -> None:
         import models.lstm_news_model as _mod

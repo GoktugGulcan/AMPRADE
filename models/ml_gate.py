@@ -14,17 +14,8 @@ from utils.logger import get_logger
 
 logger = get_logger(__name__)
 
+# Approves or rejects signals, never creates them
 class MLGate(BaseModel):
-    """
-    ML Gate: Binary classifier predicting whether an exhaustion signal
-    will hit TP (1) or not (0 = SL/time_limit).
-    
-    Never generates signals. Only approves or rejects existing exhaustion signals.
-    
-    Features include asset-specific contextual features + BTC macro context.
-    """
-    
-    # Asset-specific features at signal bar
     FEATURE_COLS = [
         'close', 'volume', 'atr', 'rsi', 'adx',
         'dist_sma_200_z', 'sma_50_slope', 'close_z_score',
@@ -33,12 +24,11 @@ class MLGate(BaseModel):
         'body_ratio', 'upper_wick_ratio', 'lower_wick_ratio',
         'dist_vwap', 'vol_z_score', 'rsi_1h', 'sma_50_1h_slope'
     ]
-    
-    # BTC macro context features
+
     BTC_CONTEXT_COLS = [
-        'btc_sma200_dist',    # BTC distance to SMA200 (z-score)
-        'btc_4h_slope',       # BTC 4H trend slope
-        'btc_momentum'        # BTC short-term return z-score
+        'btc_sma200_dist',
+        'btc_4h_slope',
+        'btc_momentum'
     ]
     
     def __init__(self, reject_threshold: float = ML_BASE_REJECT_THRESHOLD):
@@ -48,34 +38,23 @@ class MLGate(BaseModel):
         
     @staticmethod
     def compute_btc_context(btc_df: pd.DataFrame, target_index: pd.DatetimeIndex) -> pd.DataFrame:
-        """
-        Computes BTC macro context features and aligns to target asset's timestamps.
-        
-        btc_df: Raw BTC OHLCV dataframe (15m).
-        target_index: DatetimeIndex of the target asset to align to.
-        
-        Returns: DataFrame with BTC context columns aligned to target_index.
-        """
         if btc_df is None or btc_df.empty:
-            # Return zeros if no BTC data
             return pd.DataFrame({
                 'btc_sma200_dist': 0.0,
                 'btc_4h_slope': 0.0,
                 'btc_momentum': 0.0
             }, index=target_index)
-        
-        # BTC SMA200 distance (z-score)
+
         btc_sma200 = btc_df['close'].rolling(200).mean()
         btc_sma200_std = btc_df['close'].rolling(200).std()
         btc_sma200_dist = (btc_df['close'] - btc_sma200) / btc_sma200_std.replace(0, 1)
         
-        # BTC 4H trend slope: use 16-bar (=4h on 15m) regression slope
+        # 16 bars = 4h
         btc_4h_slope = btc_df['close'].rolling(16).apply(
             lambda x: np.polyfit(range(len(x)), x, 1)[0] / x.mean() if len(x) == 16 else 0,
             raw=True
         )
-        
-        # BTC short-term momentum: 20-bar return z-scored
+
         btc_ret20 = btc_df['close'].pct_change(20)
         btc_ret20_mean = btc_ret20.rolling(100).mean()
         btc_ret20_std = btc_ret20.rolling(100).std().replace(0, 1)
@@ -86,8 +65,7 @@ class MLGate(BaseModel):
             'btc_4h_slope': btc_4h_slope,
             'btc_momentum': btc_momentum
         }, index=btc_df.index)
-        
-        # Align to target asset timestamps via forward-fill
+
         btc_context = btc_context.reindex(target_index, method='ffill').fillna(0)
         return btc_context
         
@@ -122,7 +100,6 @@ class MLGate(BaseModel):
         return long_signals.fillna(False), short_signals.fillna(False)
     
     def _extract_features(self, bar, df, action: str):
-        """Extract feature vector for a single signal bar."""
         feature_values = []
         for col in self.FEATURE_COLS:
             feature_values.append(bar.get(col, 0.0) if col in df.columns else 0.0)
@@ -132,10 +109,6 @@ class MLGate(BaseModel):
         return feature_values
     
     def _build_training_data(self, df: pd.DataFrame):
-        """
-        Builds (X, y) from historical featured data using Triple Barrier labeling.
-        df should contain both asset features AND BTC context columns.
-        """
         long_signals, short_signals = self._detect_signals(df)
         signal_indices = df.index[long_signals | short_signals]
         
@@ -161,8 +134,7 @@ class MLGate(BaseModel):
             else:
                 sl_price = entry_price + sl_dist
                 tp_price = entry_price - tp_dist
-            
-            # Triple barrier outcome
+
             outcome = 0
             future = df.iloc[i+1 : i+1+MAX_HOLDING_CANDLES]
             for _, fbar in future.iterrows():
@@ -183,7 +155,6 @@ class MLGate(BaseModel):
         return np.array(X_rows) if X_rows else np.array([]).reshape(0, len(self._all_feature_names)), np.array(y_labels), self._all_feature_names
     
     def train(self, df: pd.DataFrame, **kwargs):
-        """Train the gate on featured historical data."""
         np.random.seed(MODEL_SEED)
         
         X, y, feature_names = self._build_training_data(df)
@@ -197,7 +168,7 @@ class MLGate(BaseModel):
         losses = len(y) - wins
         logger.info(f"ML Gate Training Data: {len(y)} signals -> {wins} TP, {losses} SL/TL")
         
-        # Need at least 2 samples of each class
+        # need at least 2 samples of each class
         if wins < 2 or losses < 2:
             logger.warning(f"Insufficient class diversity ({wins} TP, {losses} SL/TL). Gate will pass all trades.")
             self.model = None
@@ -223,10 +194,6 @@ class MLGate(BaseModel):
         logger.info("ML Gate training completed.")
         
     def predict(self, bar_features, action: str) -> float:
-        """
-        Returns probability of TP hit for a given signal bar.
-        If model is not trained/loaded, always approves (returns 1.0).
-        """
         if self.model is None:
             return 1.0
         
@@ -242,9 +209,8 @@ class MLGate(BaseModel):
         return prob
     
     def approve(self, bar_features, action: str) -> bool:
-        """Should we take this trade? True if predicted TP probability >= threshold."""
         if self.model is None:
-            return True  # Passthrough when not trained
+            return True  # no model, approve everything
         prob = self.predict(bar_features, action)
         return prob >= self.reject_threshold
         

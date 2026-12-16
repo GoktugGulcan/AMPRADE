@@ -1,21 +1,5 @@
-"""
-Encrypted on-disk vault for user-supplied secrets (Binance keys, news API keys,
-Telegram tokens, etc.) entered through the dashboard.
-
-Design goals
-------------
-1.  Zero env-file editing. The user types secrets into the UI; the API stores
-    them here. `.env` remains an optional escape hatch for power users.
-2.  Symmetric encryption at rest using Fernet (AES-128-CBC + HMAC-SHA256).
-3.  Single-user desktop product trade-off: the master key lives in
-    ``data/.vault_key`` with 0600 perms. Anyone with disk access can decrypt;
-    that's acceptable for a personal trading bot. Power users can replace the
-    key file with one derived from a passphrase if they want stronger custody.
-4.  Atomic writes (tmp + replace) so a crash mid-save can't corrupt the vault.
-
-The vault never logs values. Reads are returned as plain strings; the API
-layer is responsible for redacting before sending to the frontend.
-"""
+# Encrypted storage for API keys
+# The key file sits next to it, so disk access means full access
 from __future__ import annotations
 
 import json
@@ -31,7 +15,6 @@ logger = logging.getLogger(__name__)
 DEFAULT_VAULT_PATH = Path("data") / "secrets.enc"
 DEFAULT_KEY_PATH = Path("data") / ".vault_key"
 
-# Canonical list of keys the dashboard knows about. Used for status/redaction.
 SECRET_KEYS: tuple[str, ...] = (
     "binance_api_key",
     "binance_api_secret",
@@ -43,17 +26,11 @@ SECRET_KEYS: tuple[str, ...] = (
 
 
 class VaultUnreadableError(RuntimeError):
-    """Raised when the vault file exists but cannot be decrypted."""
+    pass
 
 
+# not safe with multiple processes
 class SettingsVault:
-    """Encrypted key/value store for runtime secrets.
-
-    Thread-safe for the typical single-process API server: every mutation
-    rewrites the whole file atomically. Not safe under concurrent writers
-    from multiple processes — use one vault per process.
-    """
-
     def __init__(
         self,
         vault_path: Path | str | None = None,
@@ -64,9 +41,6 @@ class SettingsVault:
         self._fernet = Fernet(self._load_or_create_key())
         self._data: dict[str, str] = self._load()
 
-    # ------------------------------------------------------------------ #
-    # Key + file management
-    # ------------------------------------------------------------------ #
     def _load_or_create_key(self) -> bytes:
         self.key_path.parent.mkdir(parents=True, exist_ok=True)
         if self.key_path.exists():
@@ -84,8 +58,7 @@ class SettingsVault:
         try:
             os.chmod(path, 0o600)
         except OSError:
-            # Windows ignores POSIX modes; ACL hardening would be nicer but
-            # is out of scope for a single-user desktop product.
+            # no effect on Windows
             pass
 
     def _load(self) -> dict[str, str]:
@@ -121,11 +94,7 @@ class SettingsVault:
         os.replace(tmp, self.vault_path)
         self._chmod_secret(self.vault_path)
 
-    # ------------------------------------------------------------------ #
-    # Public API
-    # ------------------------------------------------------------------ #
     def get(self, key: str) -> str | None:
-        """Return the stored value or ``None`` if unset/empty."""
         val = self._data.get(key)
         return val if val else None
 
@@ -141,18 +110,13 @@ class SettingsVault:
         self._save()
 
     def set_many(self, items: dict[str, str | None]) -> list[str]:
-        """Bulk update. Skips empty/None values and unchanged entries.
-
-        Returns the list of keys that were actually written.
-        """
         changed: list[str] = []
         for k, v in items.items():
             if v is None:
                 continue
             v_str = str(v)
             if v_str == "":
-                # Treat empty string as "leave alone" rather than "clear" — the
-                # frontend sends '' for redacted fields the user didn't touch.
+                # empty means the user didn't change it
                 continue
             if self._data.get(k) == v_str:
                 continue
@@ -163,7 +127,6 @@ class SettingsVault:
         return changed
 
     def delete(self, key: str) -> bool:
-        """Remove a key. Returns True if it existed."""
         if key in self._data:
             del self._data[key]
             self._save()
@@ -171,7 +134,6 @@ class SettingsVault:
         return False
 
     def status(self, keys: Iterable[str] = SECRET_KEYS) -> dict[str, bool]:
-        """Redacted view: which canonical keys have values set?"""
         return {k: self.is_set(k) for k in keys}
 
     def keys(self) -> list[str]:
@@ -182,7 +144,6 @@ _default_vault: SettingsVault | None = None
 
 
 def get_default_vault() -> SettingsVault:
-    """Process-wide singleton. Lazy so tests can construct their own."""
     global _default_vault
     if _default_vault is None:
         _default_vault = SettingsVault()
@@ -194,19 +155,13 @@ def reset_default_vault_for_tests() -> None:
     _default_vault = None
 
 
+# vault first, then env, never crashes at startup
 def resolve_secret(key: str, env_var: str | None = None, default: str = "") -> str:
-    """Vault-first secret lookup with env-var fallback.
-
-    Used by ``config.py`` so the user can supply secrets via UI *or* .env.
-    Vault wins when both are set so a UI change isn't shadowed by a stale
-    env value. If the vault can't be opened for any reason, we silently
-    fall back to env — config-time failures should never crash startup.
-    """
     try:
         v = get_default_vault().get(key)
         if v:
             return v
-    except Exception as exc:  # pragma: no cover — defensive
+    except Exception as exc:  # pragma: no cover
         logger.warning("Vault unreadable, falling back to env: %s", exc)
     if env_var:
         return os.getenv(env_var, default)

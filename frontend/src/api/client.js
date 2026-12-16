@@ -1,5 +1,4 @@
-// Thin REST + WebSocket client targeting the AMPRADE FastAPI backend.
-// Vite proxies /api -> backend during dev so all calls are same-origin.
+// vite proxies /api to the backend in dev
 
 const BASE = '/api';
 
@@ -13,7 +12,6 @@ async function _json(res) {
 }
 
 export const api = {
-  // Reads
   health:           () => fetch(`${BASE}/health`).then(_json),
   config:           () => fetch(`${BASE}/config`).then(_json),
   state:            () => fetch(`${BASE}/state`).then(_json),
@@ -22,7 +20,6 @@ export const api = {
   candles:  (asset, tf = '15m', limit = 200) =>
     fetch(`${BASE}/candles/${encodeURIComponent(asset)}?tf=${tf}&limit=${limit}`).then(_json),
 
-  // Mutations
   patchConfig: (patch) => fetch(`${BASE}/config`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
@@ -40,7 +37,6 @@ export const api = {
   equityCurve: () => fetch(`${BASE}/equity-curve`).then(_json),
   exportTradesCsv: () => `${BASE}/trades.csv`,
 
-  // Settings + secrets vault
   settings: () => fetch(`${BASE}/settings`).then(_json),
   saveSecrets: (secrets) => fetch(`${BASE}/settings/secrets`, {
     method: 'POST',
@@ -65,18 +61,7 @@ export const api = {
   }).then(_json),
 };
 
-/**
- * openStateSocket
- * ---------------
- * Opens a WebSocket to the backend with exponential-backoff auto-reconnect.
- *  - capped at 30s per attempt
- *  - aborts when caller invokes the returned controller's close()
- *  - delivers `{ type: 'open' | 'message' | 'close' }` style events to onEvent
- *
- * The previous implementation reconnected every 2s indefinitely, which
- * hammered the backend during outages. Backoff is doubled each failure
- * (2s → 4s → 8s → 16s → 30s cap) and reset to 2s on a successful open.
- */
+// reconnects with backoff, from 2s up to 30s
 export function openStateSocket(onMessage, onClose) {
   const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
   const url = `${proto}//${window.location.host}/ws`;
@@ -99,7 +84,7 @@ export function openStateSocket(onMessage, onClose) {
     ws.onmessage = (e) => {
       try { onMessage(JSON.parse(e.data)); } catch (_) {}
     };
-    ws.onerror = () => { /* surfaced via onclose */ };
+    ws.onerror = () => { /* handled in onclose */ };
     ws.onclose = () => {
       try { onClose && onClose(); } catch (_) {}
       scheduleReconnect();

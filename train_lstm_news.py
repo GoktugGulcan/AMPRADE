@@ -1,29 +1,5 @@
-"""
-train_lstm_news.py — Walk-forward training pipeline for NewsAugmentedLSTM.
-
-Usage
------
-    python train_lstm_news.py
-
-What it does
-------------
-1. Loads SOL/USDT 15m price history from data_cache/
-2. Applies FeatureEngineer to produce 28+ technical features
-3. Loads sentiment features from news_store.db (zero-pads if DB is empty)
-4. Builds CombinedFeatureMatrix: (N, 12) — 8 price + 4 sentiment
-5. Runs walk-forward cross-validation (5 folds)
-6. Trains final model on the last expanding window
-7. Saves model + scalers to saved_models/
-
-Walk-Forward Logic
-------------------
-  Fold 1: Train [0 → 33%]   Test [33% → 44%]
-  Fold 2: Train [0 → 44%]   Test [44% → 55%]
-  Fold 3: Train [0 → 55%]   Test [55% → 66%]
-  Fold 4: Train [0 → 66%]   Test [66% → 77%]
-  Fold 5: Train [0 → 77%]   Test [77% → 88%]
-  Final:  Train [0 → 88%]   (held-out 12% never touched)
-"""
+# Walk-forward training for the LSTM, the last 12% is never used
+# Run: python train_lstm_news.py
 
 import sys
 import json
@@ -47,16 +23,11 @@ from utils.logger import get_logger
 logger = get_logger("train_lstm_news", log_file="train_lstm_news.log")
 
 
-# -----------------------------------------------------------------------
-# Fold metrics
-# -----------------------------------------------------------------------
-
 def evaluate_fold(
     model: NewsAugmentedLSTMModel,
     test_df: pd.DataFrame,
     fold_idx: int,
 ) -> dict:
-    """Runs inference on every row of test_df and reports classification metrics."""
     if len(test_df) < LSTM_LOOKBACK + 20:
         logger.warning(f"Fold {fold_idx}: test set too small ({len(test_df)} rows). Skipping.")
         return {}
@@ -71,9 +42,8 @@ def evaluate_fold(
         conf = probs[pred]
 
         if conf < LSTM_CONFIDENCE_THRESHOLD:
-            pred = 0  # below confidence → flat
+            pred = 0  # low confidence, treat as flat
 
-        # True label from next 20 candles using simple triple-barrier
         entry_price = float(test_df.iloc[i]["close"])
         atr         = float(test_df.iloc[i]["atr"])
         future      = test_df.iloc[i: i + 20]
@@ -118,18 +88,11 @@ def evaluate_fold(
     return report
 
 
-# -----------------------------------------------------------------------
-# Main
-# -----------------------------------------------------------------------
-
 def main():
     logger.info("=" * 60)
     logger.info("  AMPRADE — NewsAugmentedLSTM Training Pipeline")
     logger.info("=" * 60)
 
-    # ------------------------------------------------------------------
-    # 1. Load price data
-    # ------------------------------------------------------------------
     logger.info("Loading price data...")
     loader  = PriceLoader()
     df_raw  = loader.fetch_historical_data(limit=10_000, use_cache=True)
@@ -140,23 +103,16 @@ def main():
 
     logger.info(f"Price data: {len(df_raw)} candles  {df_raw.index[0]} to {df_raw.index[-1]}")
 
-    # ------------------------------------------------------------------
-    # 2. Technical features
-    # ------------------------------------------------------------------
     logger.info("Computing technical features...")
     engineer    = FeatureEngineer()
     df_featured = engineer.apply_features(df_raw)
     logger.info(f"After feature engineering: {len(df_featured)} rows")
 
-    # Ensure required price feature columns are present
     missing_price = [c for c in PRICE_FEATURE_COLS if c not in df_featured.columns]
     if missing_price:
         logger.error(f"Missing price feature columns: {missing_price}")
         sys.exit(1)
 
-    # ------------------------------------------------------------------
-    # 3. Sentiment features
-    # ------------------------------------------------------------------
     store   = SentimentStore()
     builder = SentimentFeatureBuilder(store)
 
@@ -174,18 +130,12 @@ def main():
     logger.info("Building sentiment features (this may take a few minutes)...")
     df_sentiment = builder.build_for_index(df_featured.index)
 
-    # ------------------------------------------------------------------
-    # 4. Combined feature matrix
-    # ------------------------------------------------------------------
     df_combined = pd.concat([df_featured, df_sentiment], axis=1)
     df_combined.dropna(subset=PRICE_FEATURE_COLS, inplace=True)
     df_combined[SENTIMENT_FEATURE_COLS] = df_combined[SENTIMENT_FEATURE_COLS].fillna(0.0)
 
     logger.info(f"Combined matrix: {len(df_combined)} rows × {len(ALL_FEATURE_COLS)} features")
 
-    # ------------------------------------------------------------------
-    # 5. Walk-forward folds
-    # ------------------------------------------------------------------
     n         = len(df_combined)
     fold_defs = [
         (0, int(n * 0.33), int(n * 0.44)),
@@ -226,9 +176,6 @@ def main():
         except Exception as e:
             logger.error(f"Fold {fold_idx} failed: {e}", exc_info=True)
 
-    # ------------------------------------------------------------------
-    # 6. Summary across folds
-    # ------------------------------------------------------------------
     logger.info("\n" + "=" * 60)
     logger.info("  WALK-FORWARD SUMMARY")
     logger.info("=" * 60)
@@ -245,9 +192,7 @@ def main():
                     f"mean={np.mean(values):.3f}  std={np.std(values):.3f}"
                 )
 
-    # ------------------------------------------------------------------
-    # 7. Final model — train on first 88%, hold out last 12%
-    # ------------------------------------------------------------------
+    # final model: first 88% of data
     logger.info("\nTraining final model on 88% of data...")
     final_train = df_combined.iloc[: int(n * 0.88)]
     val_split   = int(len(final_train) * 0.9)
@@ -265,7 +210,6 @@ def main():
     logger.info("Final model saved to saved_models/lstm_news.pth")
     logger.info("Training complete.")
 
-    # Save training metadata
     meta = {
         "trained_at":    datetime.utcnow().isoformat(),
         "n_rows":        n,

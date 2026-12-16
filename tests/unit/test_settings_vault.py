@@ -1,4 +1,3 @@
-"""Unit tests for utils.settings_vault."""
 from __future__ import annotations
 
 import json
@@ -64,10 +63,10 @@ def test_set_many_skips_empty_and_unchanged(vault: SettingsVault) -> None:
     vault.set("news_api_key", "existing")
     changed = vault.set_many(
         {
-            "news_api_key": "existing",  # unchanged
-            "binance_api_key": "",  # empty -> ignored
-            "binance_api_secret": None,  # None -> ignored
-            "telegram_bot_token": "new-tok",  # actually changes
+            "news_api_key": "existing",
+            "binance_api_key": "",
+            "binance_api_secret": None,
+            "telegram_bot_token": "new-tok",
         }
     )
     assert changed == ["telegram_bot_token"]
@@ -80,7 +79,6 @@ def test_delete_removes_key(vault: SettingsVault) -> None:
     vault.set("cryptopanic_api_key", "x")
     assert vault.delete("cryptopanic_api_key") is True
     assert vault.get("cryptopanic_api_key") is None
-    # second delete returns False
     assert vault.delete("cryptopanic_api_key") is False
 
 
@@ -90,7 +88,6 @@ def test_status_returns_redacted_view(vault: SettingsVault) -> None:
     status = vault.status(SECRET_KEYS)
     assert status["binance_api_key"] is True
     assert status["binance_api_secret"] is False
-    # status only contains booleans, never values
     assert all(isinstance(v, bool) for v in status.values())
 
 
@@ -100,7 +97,7 @@ def test_unreadable_vault_raises(vault_paths: tuple[Path, Path]) -> None:
     v = SettingsVault(secrets_path, key_path)
     v.set("binance_api_key", "k")
 
-    # Replace key file -> next load should fail decryption
+    # wrong key should fail to decrypt
     from cryptography.fernet import Fernet
 
     key_path.write_bytes(Fernet.generate_key())
@@ -116,7 +113,6 @@ def test_set_rejects_empty_key(vault: SettingsVault) -> None:
 
 @pytest.mark.unit
 def test_atomic_save_no_partial_file(vault: SettingsVault, vault_paths: tuple[Path, Path]) -> None:
-    """tmp file should not linger after a successful save."""
     secrets_path, _ = vault_paths
     vault.set("news_api_key", "k")
     tmp = secrets_path.with_suffix(secrets_path.suffix + ".tmp")

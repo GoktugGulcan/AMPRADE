@@ -1,16 +1,4 @@
-"""
-SentimentProcessor — Batched FinBERT inference pipeline with SQLite cache.
-
-Design decisions
-----------------
-- Processes articles in batches (GPU: 32, CPU: 8) to amortise model load cost.
-- Cache is write-through: scores are immediately persisted to SentimentStore
-  so a crash mid-batch does not lose work.
-- Runs as an async background task; CPU-bound inference is offloaded to a
-  thread pool executor so it does not block the event loop.
-- If FinBERT fails to load (no transformers / no memory), the processor
-  falls back to a lexicon-based scorer so the pipeline never fully stalls.
-"""
+# Scores news with FinBERT, falls back to a word list if it can't load
 
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
@@ -23,14 +11,11 @@ from utils.logger import get_logger
 
 logger = get_logger("sentiment_processor")
 
-# How many unscored articles to pull per processing cycle
 _BATCH_SIZE_GPU = 32
 _BATCH_SIZE_CPU = 8
 
-# ProsusAI/finbert label mapping
-_LABEL_MAP = {0: 1.0, 1: -1.0, 2: 0.0}   # Positive, Negative, Neutral
+_LABEL_MAP = {0: 1.0, 1: -1.0, 2: 0.0}  # positive, negative, neutral
 
-# Simple fallback lexicon (used only when FinBERT unavailable)
 _BULLISH_WORDS = {
     "surge", "rally", "gain", "jump", "soar", "high", "record", "bullish",
     "upgrade", "buy", "accumulate", "moon", "launch", "partnership",
@@ -53,11 +38,6 @@ def _lexicon_score(title: str) -> float:
 
 
 class SentimentProcessor:
-    """
-    Wraps FinBERT and provides a `process_pending()` coroutine that
-    scores all unprocessed articles in SentimentStore.
-    """
-
     def __init__(self, store: Optional[SentimentStore] = None):
         self.store    = store or SentimentStore()
         self.running  = False
@@ -68,10 +48,6 @@ class SentimentProcessor:
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="finbert")
 
         self._try_load_finbert()
-
-    # ------------------------------------------------------------------
-    # Model loading
-    # ------------------------------------------------------------------
 
     def _try_load_finbert(self) -> None:
         try:
@@ -93,15 +69,8 @@ class SentimentProcessor:
             )
             self._use_finbert = False
 
-    # ------------------------------------------------------------------
-    # Inference
-    # ------------------------------------------------------------------
-
+    # score is -1 to 1, confidence is 0 to 1
     def _score_batch_finbert(self, titles: list[str]) -> list[tuple[float, float]]:
-        """
-        Returns list of (score, confidence) for each title.
-        score in [-1, +1], confidence in [0, 1].
-        """
         inputs = self._tokenizer(
             titles,
             return_tensors="pt",
@@ -130,15 +99,7 @@ class SentimentProcessor:
             return self._score_batch_finbert(titles)
         return self._score_batch_lexicon(titles)
 
-    # ------------------------------------------------------------------
-    # Processing cycle
-    # ------------------------------------------------------------------
-
     def process_pending_sync(self) -> int:
-        """
-        Scores all unprocessed articles. Runs synchronously.
-        Returns the number of articles scored in this call.
-        """
         batch_size = _BATCH_SIZE_GPU if self._device.type == "cuda" else _BATCH_SIZE_CPU
         scored_total = 0
 
@@ -159,18 +120,12 @@ class SentimentProcessor:
         return scored_total
 
     async def process_pending(self) -> int:
-        """Async wrapper — offloads CPU-bound inference to thread pool."""
         loop = asyncio.get_event_loop()
         return await loop.run_in_executor(
             self._executor, self.process_pending_sync
         )
 
-    # ------------------------------------------------------------------
-    # Continuous loop
-    # ------------------------------------------------------------------
-
     async def run(self) -> None:
-        """Background task: scores new articles every 60 seconds."""
         self.running = True
         logger.info("SentimentProcessor started.")
 

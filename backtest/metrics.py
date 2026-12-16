@@ -3,8 +3,6 @@ import numpy as np
 from typing import List, Dict
 
 def calculate_metrics(trades: List[Dict], initial_balance: float, final_balance: float) -> Dict[str, float]:
-    """Calculates summary performance metrics for a backtest run."""
-    
     total_return_pct = ((final_balance / initial_balance) - 1.0) * 100.0
     
     if not trades:
@@ -37,8 +35,7 @@ def calculate_metrics(trades: List[Dict], initial_balance: float, final_balance:
     avg_loss = abs(losses['pnl'].mean()) if not losses.empty else 0.0
     
     expectancy = (win_rate * avg_win) - (loss_rate * avg_loss)
-    
-    # Calculate Max Drawdown
+
     if 'balance_after' in df.columns:
         equity_curve = pd.Series([initial_balance] + df['balance_after'].tolist())
         rolling_max = equity_curve.cummax()
@@ -46,12 +43,10 @@ def calculate_metrics(trades: List[Dict], initial_balance: float, final_balance:
         max_drawdown = abs(drawdown.min()) * 100.0
     else:
         max_drawdown = 0.0
-        
-    # Approximate Sharpe Ratio assuming risk-free rate = 0
-    # Annualization factor for typical high-frequency trades isn't specified, utilizing trade-level standard deviation
+
     returns = df['pnl'] / initial_balance
     strat_std = returns.std()
-    sharpe = (returns.mean() / strat_std) * np.sqrt(252 * 24 * 4) if strat_std > 1e-6 else 0.0 # roughly assuming 15m intervals annualized
+    sharpe = (returns.mean() / strat_std) * np.sqrt(252 * 24 * 4) if strat_std > 1e-6 else 0.0  # 15m bars, annualized
     
     return {
         "Total_Return_Pct": total_return_pct,

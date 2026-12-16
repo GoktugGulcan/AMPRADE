@@ -1,7 +1,7 @@
 import React from 'react';
 
 export default function PositionsTable({ openPositions, openPositionsList }) {
-  // Backend now ships both shapes; prefer the list form, fall back to dict.
+  // backend can send a list or a dict
   let entries;
   if (Array.isArray(openPositionsList) && openPositionsList.length > 0) {
     entries = openPositionsList.map((p) => [p.asset, p]);

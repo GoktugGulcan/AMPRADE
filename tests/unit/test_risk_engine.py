@@ -1,4 +1,3 @@
-"""Unit tests for RiskEngine hard limits and drawdown recovery."""
 import pytest
 import asyncio
 from engines.risk_engine import RiskEngine
@@ -7,7 +6,7 @@ from engines.risk_engine import RiskEngine
 @pytest.fixture
 def engine():
     e = RiskEngine()
-    e.running = False  # don't start background loop
+    e.running = False  # no background loop
     return e
 
 
@@ -36,12 +35,10 @@ class TestRiskEngine:
         assert engine.consecutive_sls == 0
 
     def test_drawdown_check_triggers_kill_switch(self):
-        """max_equity=1000, current=830 → DD=17% ≥ 15% → kill-switch."""
         e = RiskEngine()
         e.max_equity = 1000.0
         e.current_equity = 830.0  # 17% drawdown
 
-        # Direct synchronous check (mirrors _monitor_hard_limits logic)
         dd_pct = (e.max_equity - e.current_equity) / e.max_equity
         assert dd_pct >= 0.15
 
@@ -67,4 +64,4 @@ class TestRiskEngine:
         engine.update_pnl(200.0)
         assert engine.max_equity == 1200.0
         engine.update_pnl(-100.0)
-        assert engine.max_equity == 1200.0  # peak not reduced on loss
+        assert engine.max_equity == 1200.0

@@ -9,35 +9,16 @@ logger = get_logger("portfolio_engine")
 
 
 class PortfolioEngine:
-    """
-    Layer 4: Execution Sizer & Capital Efficiency Intelligence.
-    Determines actual position size based on confidence, correlation, and funding regimes.
-    Delegates open-position count to ExecutionEngine to avoid state duplication.
-    """
-
     def __init__(self, risk_engine, execution_engine=None):
         self.risk_engine = risk_engine
-        self._execution_engine = execution_engine  # set after executor is created
+        self._execution_engine = execution_engine  # set later
         self.available_margin = self.risk_engine.current_equity
         self.used_margin = 0.0
 
     def set_execution_engine(self, execution_engine) -> None:
-        """Late-bind the executor so PortfolioEngine can read live position count."""
         self._execution_engine = execution_engine
 
-    # ------------------------------------------------------------------
-    # Sizing
-    # ------------------------------------------------------------------
-
     async def calculate_capital_efficient_size(self, ml_eval: dict, market_data: dict) -> float:
-        """
-        Calculates position size factoring in:
-        1. Base Risk
-        2. ML Confidence & Size Multiplier (up to 1.5x)
-        3. Probation Penalty (Drawdown Recovery)
-        4. Weekend Liquidity Thinning
-        5. Volatility / ATR-adjusted leverage cap
-        """
         equity = self.risk_engine.current_equity
         base_size = equity * BASE_RISK_PCT
 
@@ -69,18 +50,7 @@ class PortfolioEngine:
 
         return final_notional / price
 
-    # ------------------------------------------------------------------
-    # Entry approval
-    # ------------------------------------------------------------------
-
     async def approve_entry(self, asset: str) -> bool:
-        """
-        Checks max concurrent position limits using real executor state.
-        Enforces both:
-          - Global cap: total open positions <= MAX_CONCURRENT_POSITIONS
-          - Per-asset cap: at most 1 open position per asset
-        Falls back to 0 open positions when executor not yet bound.
-        """
         open_positions = (
             self._execution_engine.get_open_positions()
             if self._execution_engine is not None

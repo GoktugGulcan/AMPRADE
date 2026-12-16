@@ -8,19 +8,6 @@ from utils.logger import get_logger
 logger = get_logger(__name__)
 
 class BacktestEngine:
-    """
-    Exhaustion-first backtest engine with ML gate and production features.
-    
-    Flow per candle:
-      1. Apply funding cost if position is open
-      2. If no position -> check ExhaustionStrategy signal
-      3. If signal fires -> pass to ML Gate (if enabled)
-      4. If gate approves -> open position with confidence-scaled sizing
-      5. If position open -> check SL/TP/time_limit
-      
-    Features are pre-computed ONCE before the loop.
-    """
-    
     def __init__(self, portfolio: Portfolio, strategy, ml_gate=None,
                  sentiment_model=None, news_df: pd.DataFrame = None,
                  candles_per_8h: int = 32):
@@ -32,11 +19,8 @@ class BacktestEngine:
         self.gate_enabled = ML_GATE_ENABLED and ml_gate is not None and ml_gate.model is not None
         self.candles_per_8h = candles_per_8h  # 32 for 15m, 8 for 1h
 
+    # df must already have the features applied
     def run(self, df: pd.DataFrame) -> Portfolio:
-        """
-        Executes backtest over pre-featured historical price dataframe.
-        df MUST already have FeatureEngineer features applied.
-        """
         logger.info(f"Starting exhaustion backtest for {len(df)} candles...")
         
         gate_approvals = 0
@@ -50,21 +34,19 @@ class BacktestEngine:
             pos = self.portfolio.position
             
             if not pos:
-                # === SIGNAL CHECK ===
                 available_slice = df.iloc[:i+1]
                 signal = self.strategy.generate_signal(available_slice)
                 
                 if signal['action'] in ['long', 'short']:
                     signals_fired += 1
-                    
-                    # === ML GATE CHECK ===
+
                     take_trade = True
                     confidence = 1.0
                     
                     if self.gate_enabled:
                         gate_prob = self.ml_gate.predict(current_bar, signal['action'])
                         take_trade = self.ml_gate.approve(current_bar, signal['action'])
-                        confidence = gate_prob  # Use TP probability as confidence
+                        confidence = gate_prob
                         
                         if take_trade:
                             gate_approvals += 1
@@ -84,10 +66,8 @@ class BacktestEngine:
                             confidence=confidence
                         )
             else:
-                # === FUNDING COST ===
                 self.portfolio.apply_funding_cost(self.candles_per_8h)
-                
-                # === POSITION MANAGEMENT ===
+
                 self.portfolio.increment_holding()
                 is_long = (pos['type'] == 'long')
                 high = current_bar['high']

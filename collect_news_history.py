@@ -1,15 +1,5 @@
-"""
-collect_news_history.py — Runs NewsCollector + SentimentProcessor continuously.
-
-This script must run for at least 4 weeks before training NewsAugmentedLSTM
-with meaningful sentiment data. Start it now and leave it running.
-
-Progress is printed every cycle so you can monitor accumulation.
-
-Usage
------
-    python collect_news_history.py
-"""
+# Collects and scores news continuously, leave it running
+# Run: python collect_news_history.py
 
 import asyncio
 from data.news_collector import NewsCollector

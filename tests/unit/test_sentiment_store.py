@@ -1,4 +1,3 @@
-"""Unit tests for SentimentStore — insert, score, query, feature computation."""
 import pytest
 import tempfile
 import os
@@ -47,7 +46,7 @@ class TestSentimentStore:
         assert window.agg_nis == 0.0
         assert window.velocity == 0.0
         assert window.momentum == 0.0
-        assert window.polarity_ratio == 0.5  # neutral default
+        assert window.polarity_ratio == 0.5
 
     def test_get_features_positive_news_yields_positive_nis(self, store):
         now = datetime.now(timezone.utc)
@@ -61,7 +60,6 @@ class TestSentimentStore:
         assert window.agg_nis > 0
 
     def test_get_features_no_lookahead(self, store):
-        """Articles published AFTER as_of must not appear in features."""
         now = datetime.now(timezone.utc)
         future_pub = now + timedelta(hours=1)
 

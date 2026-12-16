@@ -1,4 +1,3 @@
-"""Unit tests for MLGate: training, prediction, and approval logic."""
 import pytest
 import numpy as np
 import pandas as pd
@@ -7,7 +6,6 @@ from config import Z_THRESHOLD, RSI_THRESHOLD, SMA200Z_THRESHOLD, ADX_MAX
 
 
 def _make_featured_df(n: int = 500, seed: int = 42) -> pd.DataFrame:
-    """Generates synthetic featured DataFrame with the columns MLGate expects."""
     rng = np.random.default_rng(seed)
     rows = n
 
@@ -51,23 +49,19 @@ def gate():
 class TestMLGate:
 
     def test_predict_returns_float_in_0_1(self, gate):
-        """Passthrough mode returns 1.0 when no model is loaded."""
         bar = {"rsi": 25.0, "close_z_score": -3.0, "atr_percentile": 0.6}
         prob = gate.predict(bar, "long")
         assert 0.0 <= prob <= 1.0
 
     def test_approve_passthrough_when_no_model(self, gate):
-        """Without a trained model, all signals are approved."""
         bar = {"rsi": 25.0, "close_z_score": -3.0}
         assert gate.approve(bar, "long") is True
 
     def test_train_on_sufficient_data(self, gate, tmp_path, monkeypatch):
-        """Gate trains successfully when there are enough signals."""
         monkeypatch.setattr("models.ml_gate.MODEL_DIR", str(tmp_path))
 
         df = _make_featured_df(n=2000, seed=0)
 
-        # Inject enough qualifying long bars to ensure class diversity
         long_idx = df.index[:50]
         df.loc[long_idx, "close_z_score"]       = -3.0
         df.loc[long_idx, "rsi"]                  = 20.0
@@ -78,12 +72,9 @@ class TestMLGate:
         df.loc[long_idx, "adx"]                  = 30.0
 
         gate.train(df)
-        # After training, model should exist (None only when no signals found)
-        # We can't guarantee training succeeds with random targets,
-        # but the code path must not raise.
+        # random data may not train, it just shouldn't crash
 
     def test_feature_extraction_handles_missing_keys(self, gate):
-        """predict() must not raise when bar_features is missing some keys."""
         prob = gate.predict({}, "long")
         assert 0.0 <= prob <= 1.0
 

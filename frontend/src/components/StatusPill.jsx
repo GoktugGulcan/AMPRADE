@@ -15,7 +15,6 @@ export default function StatusPill({ state }) {
     if (open > 0) {
       return <span className="pill on"><span className="dot" />In Position ({open})</span>;
     }
-    // Agent is alive but no signal yet — accurate label avoids "is it broken?"
     return <span className="pill on"><span className="dot" />Watching market</span>;
   }
   return <span className="pill"><span className="dot" />Agent Stopped</span>;

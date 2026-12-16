@@ -12,7 +12,6 @@ export default function PriceChart({ asset }) {
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState(null);
 
-  // create chart once
   useEffect(() => {
     if (!wrapRef.current) return;
     const chart = createChart(wrapRef.current, {
@@ -33,7 +32,6 @@ export default function PriceChart({ asset }) {
     return () => chart.remove();
   }, []);
 
-  // (re)load candles when asset/tf change
   useEffect(() => {
     if (!asset) return;
     let cancelled = false;

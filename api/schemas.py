@@ -1,4 +1,3 @@
-"""Pydantic models for the AMPRADE control API."""
 from datetime import datetime
 from typing import Any, Optional
 
@@ -6,7 +5,6 @@ from pydantic import BaseModel, Field
 
 
 class StateSnapshot(BaseModel):
-    """A snapshot of the global state controller plus enriched runtime data."""
     state_version: int
     last_updated: datetime
     flags: dict[str, Any]
@@ -35,7 +33,6 @@ class TradeRecord(BaseModel):
 
 
 class ConfigSnapshot(BaseModel):
-    """Subset of config.py that is safe + useful to expose."""
     primary_asset: str
     macro_anchor: str
     supported_assets: list[str]
@@ -62,7 +59,6 @@ class ConfigSnapshot(BaseModel):
 
 
 class ConfigPatch(BaseModel):
-    """Mutable subset of config that the UI may patch live."""
     sl_atr_multiplier: Optional[float] = Field(None, gt=0, le=5)
     tp_atr_multiplier: Optional[float] = Field(None, gt=0, le=20)
     max_holding_candles: Optional[int] = Field(None, gt=0, le=200)

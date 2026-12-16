@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { api } from '../api/client.js';
 
-// Each row: [vaultKey, label, type, helpText]
+// [vaultKey, label, type, helpText]
 const SECRET_FIELDS = [
   ['binance_api_key',       'Binance API Key',       'password',
     'Required only for LIVE trading. Read-only key is safest.'],
@@ -16,7 +16,7 @@ const SECRET_FIELDS = [
     'The chat (or your user id) the bot should post alerts to.'],
 ];
 
-// Which "Test" buttons map to which vault keys
+// keys needed by each test button
 const TEST_GROUPS = [
   { service: 'binance',     label: 'Test Binance',     keys: ['binance_api_key', 'binance_api_secret'] },
   { service: 'cryptopanic', label: 'Test CryptoPanic', keys: ['cryptopanic_api_key'] },

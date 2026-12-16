@@ -1,23 +1,5 @@
-"""
-AMPRADE — NewsAugmentedLSTM Backtest
-
-HOW TO RUN:
-    python backtest_lstm.py [--candles N] [--threshold T]
-
-What it does:
-  1. Loads SOL/USDT 15m candles + technical features + sentiment features
-  2. Loads the trained NewsAugmentedLSTM (saved_models/lstm_news.pth)
-  3. Slices the held-out test window (last 12% — not seen during training)
-  4. Walks forward bar-by-bar:
-       - Build LSTM_LOOKBACK window
-       - Predict [P_flat, P_long, P_short]
-       - If max(P_long, P_short) >= threshold → simulate trade
-  5. Reuses backtest.portfolio.Portfolio for sizing/SL/TP/funding accounting
-  6. Reports metrics + comparison to ExhaustionStrategy on the same window
-
-Note: The model was trained on the FIRST 88% of data via train_lstm_news.py.
-This script tests on the LAST 12% — clean held-out evaluation.
-"""
+# Tests the LSTM on the last 12% of data, which training never sees
+# Run: python backtest_lstm.py [--candles N] [--threshold T]
 
 import sys
 import argparse
@@ -110,7 +92,6 @@ def _print_comparison(lstm_metrics: dict, exh_metrics: dict) -> None:
 
 
 def _build_combined(df_sol_raw: pd.DataFrame) -> pd.DataFrame:
-    """Apply features + load sentiment, return combined DataFrame indexed by timestamp."""
     fe = FeatureEngineer()
     df_feat = fe.apply_features(df_sol_raw)
 
@@ -135,7 +116,6 @@ def _run_lstm_window(
     model: NewsAugmentedLSTMModel,
     threshold: float,
 ) -> Portfolio:
-    """Bar-by-bar LSTM inference. Opens trades when confidence >= threshold."""
     portfolio = Portfolio(
         initial_balance=STARTING_BALANCE,
         fee_entry=FEE_ENTRY,
@@ -156,7 +136,6 @@ def _run_lstm_window(
         idx = test_df.index[i]
         bar = test_df.iloc[i]
 
-        # Position management first (matching backtest.engine logic)
         pos = portfolio.position
         if pos:
             portfolio.apply_funding_cost(candles_per_8h=32)
@@ -182,9 +161,8 @@ def _run_lstm_window(
 
             if exit_reason:
                 portfolio.close_position(exit_price, idx, exit_reason)
-            continue  # never enter on the same bar we just exited
+            continue  # don't re-enter on the same bar
 
-        # No position → check LSTM signal
         window = test_df.iloc[i - LSTM_LOOKBACK: i]
         probs = model.predict(window)
         inferences += 1
@@ -211,7 +189,7 @@ def _run_lstm_window(
         else:
             sl, tp = price + sl_d, price - tp_d
 
-        risk_amount = portfolio.balance * 0.01  # base 1% risk
+        risk_amount = portfolio.balance * 0.01  # 1% risk
         portfolio.open_position(
             action=best_dir,
             price=price,
@@ -232,7 +210,6 @@ def _run_lstm_window(
 
 
 def _run_exhaustion_window(test_df: pd.DataFrame) -> Portfolio:
-    """Run ExhaustionStrategy on the same window for comparison."""
     from backtest.engine import BacktestEngine
     portfolio = Portfolio(
         initial_balance=STARTING_BALANCE,
@@ -268,7 +245,6 @@ def main() -> None:
     logger.info(f"Combined matrix: {len(combined)} rows × {len(combined.columns)} cols")
     logger.info(f"Range: {combined.index[0]} to {combined.index[-1]}")
 
-    # Load the trained model
     logger.info("Loading trained NewsAugmentedLSTM...")
     model = NewsAugmentedLSTMModel()
     try:
@@ -277,13 +253,12 @@ def main() -> None:
         logger.error(f"{e}\nRun: python train_lstm_news.py first.")
         sys.exit(1)
 
-    # Slice held-out test window (last 12% — not seen during training)
+    # last 12%, not used in training
     cutoff   = int(len(combined) * 0.88)
     test_df  = combined.iloc[cutoff:]
     logger.info(f"Held-out test window: {len(test_df)} bars  "
                 f"({test_df.index[0]} to {test_df.index[-1]})")
 
-    # Need BTC context for ExhaustionStrategy comparison? No — uses SOL only.
     logger.info("Running LSTM backtest...")
     lstm_portfolio = _run_lstm_window(test_df, model, args.threshold)
     lstm_metrics = calculate_metrics(
