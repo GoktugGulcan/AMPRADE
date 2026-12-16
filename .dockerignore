@@ -1,0 +1,20 @@
+# secrets stay out of the image
+.env
+.env.*
+data/.vault_key
+data/secrets.enc
+
+.git/
+.claude/
+.venv/
+venv/
+**/__pycache__/
+.pytest_cache/
+.ruff_cache/
+frontend/
+data_cache/
+saved_models/
+logs/
+*.log
+*.db
+*.db-journal

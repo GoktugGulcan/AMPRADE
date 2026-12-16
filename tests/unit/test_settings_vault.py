@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -117,3 +120,16 @@ def test_atomic_save_no_partial_file(vault: SettingsVault, vault_paths: tuple[Pa
     vault.set("news_api_key", "k")
     tmp = secrets_path.with_suffix(secrets_path.suffix + ".tmp")
     assert not tmp.exists()
+
+
+def test_state_dir_moves_keys_and_news(tmp_path: Path) -> None:
+    code = (
+        "from utils.settings_vault import DEFAULT_VAULT_PATH, DEFAULT_KEY_PATH;"
+        "from data.sentiment_store import DB_PATH;"
+        "print(DEFAULT_VAULT_PATH, DEFAULT_KEY_PATH, DB_PATH, sep='\\n')"
+    )
+    env = {**os.environ, "STATE_DIR": str(tmp_path), "PYTHONIOENCODING": "utf-8"}
+    out = subprocess.run(
+        [sys.executable, "-c", code], env=env, capture_output=True, text=True, check=True
+    ).stdout.splitlines()
+    assert [Path(p).parent for p in out] == [tmp_path] * 3

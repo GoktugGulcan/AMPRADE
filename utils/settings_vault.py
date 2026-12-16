@@ -12,8 +12,9 @@ from cryptography.fernet import Fernet, InvalidToken
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_VAULT_PATH = Path("data") / "secrets.enc"
-DEFAULT_KEY_PATH = Path("data") / ".vault_key"
+_VAULT_DIR = Path(os.getenv("STATE_DIR") or "data")
+DEFAULT_VAULT_PATH = _VAULT_DIR / "secrets.enc"
+DEFAULT_KEY_PATH = _VAULT_DIR / ".vault_key"
 
 SECRET_KEYS: tuple[str, ...] = (
     "binance_api_key",

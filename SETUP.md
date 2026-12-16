@@ -2,7 +2,7 @@
 
 ## 0. Prerequisites
 
-- **Easiest path**: just Python 3.11+ and Node 20+ — the launcher handles the rest.
+- **Easiest path**: just Python 3.12+ and Node 20+ — the launcher handles the rest.
 - **Docker path**: Docker Desktop (or Docker Engine + Compose plugin).
 
 That's it. No GPU required. **No paid API keys required to use the product.**
@@ -36,7 +36,11 @@ docker compose up
 ```
 
 API on `:8000`, dashboard on `:5173`. Same outcome, takes longer the first
-time because images have to build.
+time because images have to build. Keys and collected news are kept in a
+Docker volume, separate from the launcher's data. `docker compose down -v`
+deletes them.
+
+After changing the code, run `docker compose up --build`.
 
 ### Option C — Manual
 

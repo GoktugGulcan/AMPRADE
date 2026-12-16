@@ -5,23 +5,29 @@ services:
     ports:
       - "127.0.0.1:8000:8000"
     env_file:
-      - .env
+      - path: .env
+        required: false
+    environment:
+      STATE_DIR: /app/state
     volumes:
       - ./data_cache:/app/data_cache
       - ./saved_models:/app/saved_models
-      - ./news_store.db:/app/news_store.db
-      - ./logs:/app/logs
+      # API keys and collected news
+      - state:/app/state
+      - hf_cache:/root/.cache/huggingface
     restart: unless-stopped
 
   frontend:
-    image: node:20-alpine
+    build: ./frontend
     container_name: amprade-frontend
-    working_dir: /app
-    command: sh -c "npm install --no-fund --no-audit && npm run dev -- --host 0.0.0.0"
+    environment:
+      API_HOST: api:8000
     ports:
       - "127.0.0.1:5173:5173"
-    volumes:
-      - ./frontend:/app
     depends_on:
       - api
     restart: unless-stopped
+
+volumes:
+  state:
+  hf_cache:

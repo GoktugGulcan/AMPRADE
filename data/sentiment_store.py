@@ -14,7 +14,7 @@ from utils.logger import get_logger
 
 import os
 
-DB_PATH = os.path.join(BASE_DIR, "news_store.db")
+DB_PATH = os.path.join(os.getenv("STATE_DIR") or BASE_DIR, "news_store.db")
 logger = get_logger("sentiment_store")
 
 

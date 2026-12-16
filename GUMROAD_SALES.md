@@ -67,7 +67,7 @@ If you want one of those, please buy something else. There are many less honest 
 ### What you'll need
 
 - 5 minutes for `docker compose up`
-- Python 3.11+ or Docker
+- Python 3.12+ or Docker
 - (Optional) a Binance account if you ever want to leave paper mode
 
 ### Technical highlights
