@@ -181,7 +181,7 @@ python backtest_multi_asset.py
 - ❌ Not a black-box "AI". The LSTM head is documented, gated by data availability, and turned off when not trustworthy.
 - ❌ Not a substitute for understanding markets. Treat it as a teaching scaffold and a launchpad for your own research.
 
-If you wanted those things, this is not the right product — and Gumroad has many less-honest options.
+If you wanted those things, this is not the right project.
 
 ---
 
